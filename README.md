@@ -4,7 +4,7 @@
 
 > 一个在本机打开、编辑、保存文件的桌面工具。不联网、不上传，文件还在你原来的位置。
 
-**当前版本：1.1.1**
+**当前版本：1.1.2**
 
 ## ✨ 功能特性
 
@@ -23,11 +23,11 @@
 
 ## 🚀 快速开始
 
-1. 到 [Releases 页面](https://github.com/highwindmx/mojian/releases) 下载最新版：
-   -   Windows：`.msi` 安装器，或 `.zip` 便携版（解压后双击 `mojian.exe`，不用安装）
-   -   macOS：`.dmg`；Linux：`.deb` / `.AppImage`
-2. 把文件**拖进窗口**，或点「打开」选择文件（可以一次选多个）。
-3. 改完按 `Ctrl+S` 保存；想保留原件就点「另存副本」。
+1.  到 [Releases 页面](https://github.com/highwindmx/mojian/releases) 下载最新版：
+    -   Windows：`.msi` 安装器，或 `.zip` 便携版（解压后双击 `mojian.exe`，不用安装）
+    -   macOS：`.dmg`；Linux：`.deb` / `.AppImage`
+2.  把文件**拖进窗口**，或点「打开」选择文件（可以一次选多个）。
+3.  改完按 `Ctrl+S` 保存；想保留原件就点「另存副本」。
 
 如果 Windows 10 提示缺少 WebView2，装一下「Microsoft Edge WebView2 Runtime」即可；Windows 11 已自带。
 
@@ -36,11 +36,15 @@
 | 我想做的事 | 怎么做 |
 | --- | --- |
 | 打开文件 | 拖进窗口，或点「打开」；可多选，每个文件一个标签 |
-| 保存到原文件 | `Ctrl+S`，保存后文件格式和内容保持原样 |
+| 保存到原文件 | Ctrl+S，保存后文件格式和内容保持原样 |
 | 另存一份 | 点「另存副本」→ 选路径；右侧箭头可先选编码 / BOM 再存 |
-| 撤销 / 重做 | `Ctrl+Z` / `Ctrl+Y` |
-| 查找替换 | `Ctrl+F` |
-| 切换标签 | 点标签，或 `Ctrl+Tab`；`Ctrl+W` 关闭当前标签 |
+| 撤销 / 重做 | Ctrl+Z / Ctrl+Y |
+| 输入缩进 | 编辑区按 Tab 插入 4 个空格；列表里 Tab 缩进、Shift+Tab 取消缩进；Ctrl+Tab 仍是切换标签 |
+| 找回上次没保存的内容 | 重启后自动恢复到原文件标签，按 Ctrl+S 写回 |
+| Markdown 渲染侧 | 每个段落 / 标题左侧显示它在 .md 文件里的起始行号，改动过的块标黄 |
+| 源码 / 文本模式 | 左侧显示行号（自动换行时仍对齐）、改动行标黄；点右上角「列选」会自动关闭自动换行以便按列对齐，退出后恢复；也可用 Ctrl+Shift 拖出矩形块选区，Esc 退出 |
+| 查找替换 | Ctrl+F |
+| 切换标签 | 点标签，或 Ctrl+Tab；Ctrl+W 关闭当前标签 |
 | 收藏 / 排序标签 | 在标签上点右键；收藏夹按钮在顶栏「设置」右侧 |
 | 改文本编码 | 顶栏编码下拉切换后，当前文件会按新编码重新读取 |
 | 自定义工具栏 | 顶栏「设置」→「工具栏」，按自己的习惯增删、排序按钮 |
@@ -49,13 +53,13 @@
 
 | 文件 | 打开后是什么样 | 怎么保存 |
 | --- | --- | --- |
-| `.md` / `.html` | 所见即所得编辑区 | `Ctrl+S` 写回原文件 |
-| `.svg` | 左边预览、右边源码 | `Ctrl+S` 写回原文件 |
-| `.pdf` | 查看、批注、签章、水印等工具 | 另存为 / 导出 |
-| `.epub` | 像读书一样，保留原排版 | 只读 |
-| `.json` | 左边表格改值、右边原文对照 | `Ctrl+S` 写回原文件 |
-| `.txt` / `.log` / `.csv` 等 | 全屏原文编辑 | `Ctrl+S` 按原编码写回 |
-| 未知后缀文件 | 判断是文本才可编辑 | `Ctrl+S` 写回原文件 |
+| .md / .html | 所见即所得编辑区 | Ctrl+S 写回原文件 |
+| .svg | 左边预览、右边源码 | Ctrl+S 写回原文件 |
+| .pdf | 查看、批注、签章、水印等工具 | 另存为 / 导出 |
+| .epub | 像读书一样，保留原排版 | 只读 |
+| .json | 左边表格改值、右边原文对照 | Ctrl+S 写回原文件 |
+| .txt / .log / .csv 等 | 全屏原文编辑 | Ctrl+S 按原编码写回 |
+| 未知后缀文件 | 判断是文本才可编辑 | Ctrl+S 写回原文件 |
 
 ## 💻 系统要求
 
@@ -72,7 +76,7 @@ cd src-tauri
 cargo build --release
 ```
 
-产物在 `src-tauri/target/release/mojian.exe`。要打 MSI / NSIS 安装器才需要额外装 Tauri CLI（`cargo install tauri-cli --version '^2'`），细节见 [BUILD.md](./BUILD.md)。
+产物在 `src-tauri/target/release/mojian.exe`。细节见 [BUILD.md](./BUILD.md)。
 
 ## 🧱 技术栈（开发者）
 

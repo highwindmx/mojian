@@ -1,0 +1,142 @@
+/* CodeMirror 6 适配器：以无感接口把 #source-view 的编辑内核换成 CM6。
+ *
+ * 设计要点：
+ * - 保留 textarea 节点做几何测量（行号栏/查找/状态栏都读它的 computed style），
+ *   视觉上隐藏它，在其上叠加 CM6。app.js 里 ~130 处 value/selection/scroll 访问无需改动。
+ * - 不转发 keydown / mousedown：Tab 缩进、矩形选区、复制剪切删除全部交给 CM6 原生；
+ *   自研「列选」按钮在 CM6 模式下隐藏。
+ * - 只转发 CM6 产生的 input / select / scroll / focus / blur / keyup / mouseup / click，
+ *   让状态栏、分栏光标联动、查找侧别继续工作。
+ * - 行号仍用自研 #line-gutter（与渲染侧统一规格），CM6 用无行号扩展集。
+ * - 禁用开关：localStorage.mojianNoCm6 = "1" 后刷新，回到原生 textarea。
+ */
+(function () {
+  "use strict";
+  const CM = window.CM6;
+  if (!CM || !CM.EditorView || !CM.Compartment) return;
+  try { if (localStorage.getItem("mojianNoCm6") === "1") return; } catch (e) {}
+
+  const ta = document.getElementById("source-view");
+  const wrap = document.getElementById("source-view-wrap");
+  if (!ta || !wrap) return;
+
+  const wrapComp = new CM.Compartment();
+  const roComp = new CM.Compartment();
+  let wrapMode = ta.wrap || "soft";
+  let readOnly = !!ta.readOnly;
+  let suppress = false;
+  let cmView = null;
+
+  function wrapExt() { return wrapMode === "off" ? [] : CM.EditorView.lineWrapping; }
+  function roExt() { return readOnly ? [CM.EditorState.readOnly.of(true)] : []; }
+
+  const host = document.createElement("div");
+  host.id = "cm6-host";
+  host.className = "cm6-host";
+  wrap.appendChild(host);
+
+  const updateListener = CM.EditorView.updateListener.of(function (u) {
+    if (!cmView || suppress) return;
+    if (u.docChanged) ta.dispatchEvent(new Event("input", { bubbles: true }));
+    if (u.selectionSet) ta.dispatchEvent(new Event("select", { bubbles: true }));
+    if (u.focusChanged) ta.dispatchEvent(new Event(u.view.hasFocus ? "focus" : "blur"));
+  });
+
+  const extensions = CM.noGutterExtensions.concat([
+    wrapComp.of(wrapExt()),
+    roComp.of(roExt()),
+    updateListener,
+    CM.EditorView.domEventHandlers({
+      scroll: function () { ta.dispatchEvent(new Event("scroll")); return false; },
+      keyup: function (e) {
+        ta.dispatchEvent(new KeyboardEvent("keyup", { key: e.key, bubbles: true }));
+        return false;
+      },
+      mouseup: function () { ta.dispatchEvent(new MouseEvent("mouseup", { bubbles: true })); return false; },
+      click: function () { ta.dispatchEvent(new MouseEvent("click", { bubbles: true })); return false; }
+    })
+  ]);
+
+  cmView = new CM.EditorView({ doc: ta.value, parent: host, extensions: extensions });
+  ta.style.visibility = "hidden";
+  document.body.classList.add("cm6-active");
+  window.__CM6_ACTIVE__ = true;
+  window.__CM6_VIEW__ = cmView;
+
+  Object.defineProperty(ta, "value", {
+    configurable: true,
+    get: function () { return cmView.state.doc.toString(); },
+    set: function (v) {
+      const s = String(v == null ? "" : v);
+      suppress = true;
+      try {
+        cmView.dispatch({ changes: { from: 0, to: cmView.state.doc.length, insert: s } });
+      } finally { suppress = false; }
+    }
+  });
+
+  Object.defineProperty(ta, "selectionStart", {
+    configurable: true,
+    get: function () {
+      const m = cmView.state.selection.main;
+      return Math.min(m.anchor, m.head);
+    },
+    set: function (v) {
+      const m = cmView.state.selection.main;
+      ta.setSelectionRange(v, Math.max(m.anchor, m.head));
+    }
+  });
+  Object.defineProperty(ta, "selectionEnd", {
+    configurable: true,
+    get: function () {
+      const m = cmView.state.selection.main;
+      return Math.max(m.anchor, m.head);
+    },
+    set: function (v) {
+      const m = cmView.state.selection.main;
+      ta.setSelectionRange(Math.min(m.anchor, m.head), v);
+    }
+  });
+  ta.setSelectionRange = function (start, end) {
+    const max = cmView.state.doc.length;
+    const a = Math.max(0, Math.min(max, Number(start) || 0));
+    const b = Math.max(a, Math.min(max, end == null ? a : (Number(end) || 0)));
+    suppress = true;
+    try { cmView.dispatch({ selection: { anchor: a, head: b } }); }
+    finally { suppress = false; }
+  };
+
+  Object.defineProperty(ta, "scrollTop", {
+    configurable: true,
+    get: function () { return cmView.scrollDOM.scrollTop; },
+    set: function (v) { cmView.scrollDOM.scrollTop = v; }
+  });
+  Object.defineProperty(ta, "scrollLeft", {
+    configurable: true,
+    get: function () { return cmView.scrollDOM.scrollLeft; },
+    set: function (v) { cmView.scrollDOM.scrollLeft = v; }
+  });
+
+  ta.focus = function () { cmView.focus(); };
+
+  Object.defineProperty(ta, "wrap", {
+    configurable: true,
+    get: function () { return wrapMode; },
+    set: function (v) {
+      const nv = v === "off" ? "off" : "soft";
+      if (nv === wrapMode) return;
+      wrapMode = nv;
+      cmView.dispatch({ effects: wrapComp.reconfigure(wrapExt()) });
+    }
+  });
+  Object.defineProperty(ta, "readOnly", {
+    configurable: true,
+    get: function () { return readOnly; },
+    set: function (v) {
+      const nv = !!v;
+      if (nv === readOnly) return;
+      readOnly = nv;
+      cmView.dispatch({ effects: roComp.reconfigure(roExt()) });
+    }
+  });
+})();

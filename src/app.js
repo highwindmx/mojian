@@ -1,5 +1,28 @@
 "use strict";
 (function () {
+  /* 现代 API 兜底：WebView2 版本随用户机器而定，缺哪个才补等价旧写法。 */
+  if (typeof Promise.withResolvers !== "function") {
+    Promise.withResolvers = function () {
+      let resolve, reject;
+      const promise = new Promise(function (res, rej) { resolve = res; reject = rej; });
+      return { promise: promise, resolve: resolve, reject: reject };
+    };
+  }
+  if (typeof Object.groupBy !== "function") {
+    Object.groupBy = function (items, fn) {
+      const out = Object.create(null);
+      let i = 0;
+      for (const item of items) {
+        const key = fn(item, i++);
+        (out[key] || (out[key] = [])).push(item);
+      }
+      return out;
+    };
+  }
+  if (typeof Array.prototype.toSorted !== "function") {
+    Array.prototype.toSorted = function (cmp) { return this.slice().sort(cmp); };
+  }
+
   /* =====================================================================
    * Tauri 全局 API（withGlobalTauri: true）
    * ===================================================================== */
@@ -48,6 +71,7 @@
     sourceSplit: false,    // 源码分栏模式（左渲染右源码）
     toolbarVisible: true,
     backupOnClose: true,   // 关闭未保存文件时是否在系统临时目录留副本（设置 → 其他）
+    unsavedBackups: [],    // 未保存副本索引：{ originalPath, backupPath, time, encoding }；启动时自动恢复到原标签
     openTabs: [],          // 上次会话打开的文件（重启后按路径重开；每项 { path, scroll }，scroll 记忆滚动位置；旧版纯字符串数组仍兼容）
     favorites: [],         // 收藏的标签文件（便于重新打开）；每项 { path, title, kind }，按收藏先后排列
   };
@@ -197,7 +221,7 @@
   /** 依据配置动态渲染工具栏（分组 / 缩放标签 / 显隐 / 可拖拽） */
   function renderToolbar() {
     if (!toolbar) return;
-    toolbar.innerHTML = "";
+    toolbar.replaceChildren();
     let lastWasDivider = false;
     visibleTokens().forEach(function (entry) {
       if (entry.divider) {
@@ -375,7 +399,7 @@
     const flex = tbFlexTokens(ctx);
 
     /* 左列表：当前显示的选项（按顺序） */
-    tbCurList.innerHTML = "";
+    tbCurList.replaceChildren();
     if (tbCurSelIdx >= flex.length) tbCurSelIdx = flex.length - 1;
     flex.forEach(function (tok, fi) {
       const row = tbRowFor(tok, ctx.items);
@@ -397,7 +421,7 @@
     avail.push("__divider__");
     if (tbAvailSel !== null && avail.indexOf(tbAvailSel) < 0) tbAvailSel = null;
 
-    tbAvailList.innerHTML = "";
+    tbAvailList.replaceChildren();
     avail.forEach(function (tok) {
       const row = tbRowFor(tok, ctx.items);
       if (tbAvailSel === tok) row.classList.add("selected");
@@ -663,8 +687,18 @@
   const LARGE_MODE_KEEP = 15;     // 大快照场景保留的历史步数，防止内存暴涨
 
   const editor = document.getElementById("editor");
+  const editorGutter = document.getElementById("editor-gutter");
+
+  /** 源码栏是否持有焦点：CM6 模式下焦点落在 .cm-content 内，原生模式下在 textarea 自身 */
+  function isSourceFocused() {
+    if (document.activeElement === sourceView) return true;
+    if (!window.__CM6_ACTIVE__) return false;
+    const host = document.getElementById("cm6-host");
+    return !!(host && document.activeElement && host.contains(document.activeElement));
+  }
   const toolbar = document.getElementById("toolbar");
   const sourceView = document.getElementById("source-view");
+  const lineGutter = document.getElementById("line-gutter");
   const sourceHl = document.getElementById("source-hl");
   const sourceHlCode = sourceHl ? sourceHl.querySelector("code") : null;
   const editorWrap = document.getElementById("editor-wrap");
@@ -717,7 +751,92 @@
     const dot = toolbar && toolbar.querySelector('[data-action="save"] .dirty-dot');
     if (dot) dot.classList.toggle("hidden", !dirty);
     updateTabDirtyDot(dirty);   // 同步当前标签上的琥珀圆点
+    updateLineGutter();        // 源码/文本模式的行号与修改行标记
+    scheduleEditorGutter(true); // Markdown 渲染侧行号与改动块（基线可能刚变）
   }
+
+  /** 测量每个逻辑行实际占用的视觉高度（像素）。
+   *  自动换行开启时，一个长行会折成多个视觉行；行号若仍按固定 1.6em 排布就会越往下越偏。
+   *  这里用与 textarea 同宽同字体的镜像 div 逐行测量，跟查找定位用的 caretTopInTextarea 同一套办法。
+   *  关闭换行时一个逻辑行恒等于一个视觉行，直接返回行高即可。 */
+  function gutterRowHeights() {
+    const cs = getComputedStyle(sourceView);
+    const fs = parseFloat(cs.fontSize) || 14;
+    const lh = parseFloat(cs.lineHeight) || fs * 1.6;
+    const lines = sourceView.value.split("\n");
+    // CM6 模式下必须直接读它渲染出的逻辑行高度：CM6 才是真正的换行决策者。
+    // 镜像 div 只要宽度/字体与 .cm-content 差一点，长行折行数就会翻倍，
+    // 行号逐行累积后越往下越偏（实测第 3 行掉到正文下方 6 行）。
+    const host = document.getElementById("cm6-host");
+    if (host && host.offsetParent !== null && window.__CM6_VIEW__) {
+      const cmLines = host.querySelectorAll(".cm-line");
+      if (cmLines.length === lines.length) {
+        return Array.prototype.map.call(cmLines, function (n) {
+          return Math.max(lh, n.getBoundingClientRect().height);
+        });
+      }
+    }
+    if (sourceView.wrap === "off") return lines.map(function () { return lh; });
+    const mirror = document.createElement("div");
+    const copy = [
+      "boxSizing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+      "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth",
+      "fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing",
+      "lineHeight", "textTransform", "wordSpacing", "textIndent", "tabSize"
+    ];
+    copy.forEach(function (p) { mirror.style[p] = cs[p]; });
+    mirror.style.position = "absolute";
+    mirror.style.visibility = "hidden";
+    mirror.style.left = "-100000px";
+    mirror.style.top = "0";
+    mirror.style.whiteSpace = "pre-wrap";
+    mirror.style.overflowWrap = "break-word";
+    mirror.style.wordBreak = "break-word";
+    mirror.style.height = "auto";
+    mirror.style.width = sourceView.clientWidth + "px";
+    mirror.style.borderWidth = "0";
+    const rows = lines.map(function (line) {
+      const d = document.createElement("div");
+      d.textContent = line || " ";
+      mirror.appendChild(d);
+      return d;
+    });
+    document.body.appendChild(mirror);
+    // 先全部插入再统一读，只触发一次布局
+    const heights = rows.map(function (d) {
+      return Math.max(1, Math.round(d.getBoundingClientRect().height / lh)) * lh;
+    });
+    mirror.remove();
+    return heights;
+  }
+
+  /** 源码/文本模式左侧行号栏：按保存时的 savedSignature 逐行对比，改动行高亮 */
+  let gutterTimer = null;
+  function updateLineGutter(immediate) {
+    if (!lineGutter || !sourceView) return;
+    const lines = sourceView.value.split("\n");
+    // 打开/切标签/切换模式后，栏里还是上一份文档的旧行号；结构变化必须立刻补齐，
+    // 否则会先只显示 1 行、等 60ms 或用户再次编辑才刷新。输入过程中行数不变才走防抖。
+    const stale = lineGutter.children.length !== lines.length;
+    const paint = function () {
+      const base = String(savedSignature == null ? "" : savedSignature).split("\n");
+      const heights = gutterRowHeights();
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < lines.length; i++) {
+        const d = document.createElement("div");
+        d.className = "gutter-line" + (lines[i] !== base[i] ? " changed" : "");
+        d.style.height = heights[i] + "px";   // 软换行时按视觉行数撑高，与文字严格对齐
+        d.textContent = String(i + 1);
+        frag.appendChild(d);
+      }
+      lineGutter.replaceChildren(frag);
+      lineGutter.scrollTop = sourceView.scrollTop;
+    };
+    if (gutterTimer) { clearTimeout(gutterTimer); gutterTimer = null; }
+    if (immediate || stale) { paint(); return; }
+    gutterTimer = setTimeout(function () { gutterTimer = null; paint(); }, 60);
+  }
+
   let siblingFiles = [];   // 同目录受支持文件列表（按文件名自然排序，全路径）
   let siblingIndex = -1;   // 当前文件在 siblingFiles 中的下标（-1 表示不在列表中）
   /** 缓存源模板：已加载 html 文件的 <head> 内部 HTML（已剥离 script/on*） */
@@ -763,7 +882,7 @@
   let tabSeq = 0;
   let tabsPersistTimer = null;
   let tabMenuTabId = null;
-  let tabChoiceResolver = null;
+  let tabChoiceGate = null;   // Promise.withResolvers() 的句柄
 
   /* ---------- 收藏夹：持久化在 appConfig.favorites（{path,title,kind}[]） ---------- */
   function favorites() {
@@ -788,7 +907,7 @@
     } else {
       list.push({ path: t.path, title: t.title || baseName(t.path), kind: t.kind });
       setStatus("已收藏：" + t.title);
-      showToast("已收藏，可在标签栏 ☆ 中重新打开");
+      showToast("已收藏，可在标签栏 ♥ 中重新打开");
     }
     await setFavorites(list);
     renderTabs();
@@ -796,7 +915,7 @@
   /** 渲染收藏夹下拉列表：点条目在新标签打开，点右侧 ✕ 移除收藏。 */
   function renderFavMenu() {
     if (!tabFavListEl) return;
-    tabFavListEl.innerHTML = "";
+    tabFavListEl.replaceChildren();
     const list = favorites();
     if (!list.length) {
       const empty = document.createElement("div");
@@ -817,7 +936,7 @@
       open.setAttribute("aria-label", "打开收藏 " + (f.title || baseName(f.path)));
       const ico = document.createElement("span");
       ico.className = "fav-ico";
-      ico.textContent = "★";
+      ico.textContent = "♥";
       const name = document.createElement("span");
       name.className = "fav-name";
       name.textContent = f.title || baseName(f.path);
@@ -938,7 +1057,7 @@
       toolbar.classList.remove("source-mode", "split", "text-mode");
       toolbar.classList.remove("hidden");
     }
-    if (editor) { editor.style.display = ""; editor.contentEditable = "true"; editor.innerHTML = ""; }
+    if (editor) { editor.style.display = ""; editor.contentEditable = "true"; editor.replaceChildren(); }
     if (sourceView) { sourceView.style.display = ""; sourceView.readOnly = false; sourceView.value = ""; }
     sourceMode = false; splitMode = false; textMode = false;
     try { closeMdOutline(); } catch (e) {}
@@ -1098,12 +1217,13 @@
     // 目录导航按当前标签的文件重新扫描（打开时 refreshSiblings 是异步的，快照可能偏早）
     try { refreshSiblings(); } catch (e) {}
     refreshDirtyMark();
+    paintEditorGutter();   // 标签快照含分栏/源码/大纲状态，切回后按当前布局重算行号层
   }
 
   /** 标签栏渲染（数据驱动，切标签只重建这一小块，绝不动 #toolbar）。 */
   function renderTabs() {
     if (!tabList) return;
-    tabList.innerHTML = "";
+    tabList.replaceChildren();
     tabs.forEach(function (t) {
       const el = document.createElement("div");
       el.className = "tab" + (t.id === activeTabId ? " active" : "");
@@ -1115,7 +1235,7 @@
       if (t.path && isFavorited(t.path)) {
         const star = document.createElement("span");
         star.className = "tab-star";
-        star.textContent = "★";
+        star.textContent = "♥";
         star.dataset.tip = "已收藏";
         el.appendChild(star);
       }
@@ -1168,9 +1288,9 @@
   /* ---------- 三态确认弹窗：取消 / 不保存 / 保存 ---------- */
   function finishTabChoice(value) {
     if (tabCloseDialog) closeModal(tabCloseDialog);
-    const r = tabChoiceResolver;
-    tabChoiceResolver = null;
-    if (r) r(value);
+    const gate = tabChoiceGate;
+    tabChoiceGate = null;
+    if (gate) gate.resolve(value);
   }
   function askTabChoice(msg, opts) {
     opts = opts || {};
@@ -1182,7 +1302,8 @@
     if (bs) bs.textContent = opts.saveLabel || "保存";
     if (bd) bd.textContent = opts.discardLabel || "不保存";
     openModal(tabCloseDialog);
-    return new Promise(function (resolve) { tabChoiceResolver = resolve; });
+    tabChoiceGate = Promise.withResolvers();
+    return tabChoiceGate.promise;
   }
   if (tabCloseDialog) {
     const bc = document.getElementById("tab-close-cancel");
@@ -1194,12 +1315,17 @@
     tabCloseDialog.addEventListener("click", function (e) {
       if (e.target === tabCloseDialog) finishTabChoice("cancel");
     });
+    // Esc / 平台关闭手势触发原生 cancel；必须 resolve，否则调用方永久挂起。
+    tabCloseDialog.addEventListener("cancel", function (e) {
+      e.preventDefault();
+      finishTabChoice("cancel");
+    });
   }
 
   /* ---------- 另存为编码 / BOM 弹窗：按当前内存文本写新文件，原文件不动 ----------
    * 与「顶栏编码下拉」的区别：下拉切换是「用新编码重读磁盘文件」，本弹窗只决定写盘编码。
    * resolve(null) = 取消整个另存为（不写盘、不切换当前文档身份）。 */
-  let saveAsEncResolver = null;
+  let saveAsEncGate = null;   // Promise.withResolvers() 的句柄
   function syncSaveAsBomState() {
     const sel = document.getElementById("saveas-encoding");
     const bom = document.getElementById("saveas-bom");
@@ -1211,9 +1337,9 @@
   function finishSaveAsEncoding(value) {
     const dlg = document.getElementById("saveas-encoding-dialog");
     if (dlg) closeModal(dlg);
-    const r = saveAsEncResolver;
-    saveAsEncResolver = null;
-    if (r) r(value);
+    const gate = saveAsEncGate;
+    saveAsEncGate = null;
+    if (gate) gate.resolve(value);
   }
   function askSaveAsEncoding(defaultEnc, defaultBom) {
     const dlg = document.getElementById("saveas-encoding-dialog");
@@ -1224,7 +1350,8 @@
     if (bom) bom.checked = !!defaultBom;
     syncSaveAsBomState();
     openModal(dlg);
-    return new Promise(function (resolve) { saveAsEncResolver = resolve; });
+    saveAsEncGate = Promise.withResolvers();
+    return saveAsEncGate.promise;
   }
   const saveAsEncDlg = document.getElementById("saveas-encoding-dialog");
   if (saveAsEncDlg) {
@@ -1241,6 +1368,10 @@
     });
     saveAsEncDlg.addEventListener("click", function (e) {
       if (e.target === saveAsEncDlg) finishSaveAsEncoding(null);
+    });
+    saveAsEncDlg.addEventListener("cancel", function (e) {
+      e.preventDefault();
+      finishSaveAsEncoding(null);
     });
   }
 
@@ -1259,13 +1390,63 @@
         path: path, content: content,
         encoding: enc, bom: f.bom || "", lineEnding: f.lineEnding || "",
       });
-      setStatus("已在临时目录留副本：" + saved);
-      showToast("已在临时目录留下一份副本");
+      // 静默留副本：写盘成功即返回路径，不再弹提示打断关闭流程
+      // 同时记录索引，启动时会把副本内容自动恢复到原文件标签（原磁盘文件不动）
+      const list = Array.isArray(getConfig().unsavedBackups) ? getConfig().unsavedBackups.slice() : [];
+      const rec = { originalPath: path, backupPath: saved, time: Date.now(), encoding: enc || "" };
+      const i = list.findIndex(function (x) { return x && x.originalPath === path; });
+      if (i >= 0) list[i] = rec; else list.push(rec);
+      saveConfig({ unsavedBackups: list.slice(-30) });   // 只留最近 30 份索引，旧副本文件本身不动
       return saved;
     } catch (e) {
       setStatus("留副本失败：" + e, true);
       return null;
     }
+  }
+
+  /** 保存成功后移除某原文件的副本索引（只改索引，不删副本文件） */
+  function clearBackupRecord(originalPath) {
+    const list = Array.isArray(getConfig().unsavedBackups) ? getConfig().unsavedBackups : [];
+    const next = list.filter(function (x) { return !x || x.originalPath !== originalPath; });
+    if (next.length !== list.length) saveConfig({ unsavedBackups: next });
+  }
+
+  /**
+   * 启动时自动恢复上次「不保存」丢弃的内容：会话恢复按 openTabs 打开原文件后，
+   * 用副本内容替换标签内容，但保留 savedSignature（=原文件内容）→ 标签显示未保存状态，
+   * 按 Ctrl+S 仍写回原文件。副本被清理或读不到时静默跳过，绝不影响原文件。
+   */
+  async function restoreUnsavedBackups() {
+    const recs = Array.isArray(getConfig().unsavedBackups) ? getConfig().unsavedBackups.slice() : [];
+    if (!recs.length) return 0;
+    let restored = 0;
+    for (const rec of recs) {
+      if (!rec || !rec.originalPath || !rec.backupPath) continue;
+      const t = tabs.find(function (x) { return x.path === rec.originalPath; });
+      if (!t || isViewerKind(t.kind)) continue;
+      try {
+        if (t.id !== activeTabId) await activateTab(t.id, { force: true });
+        const res = await tauriInvoke("open_file", { path: rec.backupPath, encoding: rec.encoding || undefined });
+        const kind = res.kind || t.kind;
+        if (kind === "markdown") loadMarkdown(res.content);
+        else if (kind === "json") loadJson(res.content);
+        else if (kind === "svg") loadSvg(res.content);
+        else if (kind === "text") loadTextFile(res);
+        else loadHtmlDocument(res.content);
+        invalidateSplitMap();
+        invalidateFind();
+        refreshDirtyMark();
+        captureActiveTab();
+        restored++;
+      } catch (e) {
+        // 副本被系统清理 / 内容损坏：忽略，保留原文件标签
+      }
+    }
+    if (restored) {
+      // 用 toast 而不是状态栏：状态栏会被随后的字数/编码刷新覆盖，用户看不到
+      showToast("已自动恢复 " + restored + " 份上次未保存的内容（按 Ctrl+S 写回原文件）");
+    }
+    return restored;
   }
 
   /** 离开 PDF / EPUB 标签前：有未保存修改必须让用户选择，绝不静默重建。 */
@@ -1807,8 +1988,17 @@
   const imagePickBtn = document.getElementById("image-pick");
   const imageUrlInput = document.getElementById("image-url");
 
-  function openModal(modal) { modal.classList.remove("hidden"); }
-  function closeModal(modal) { modal.classList.add("hidden"); }
+  function openModal(modal) {
+    if (!modal) return;
+    if (modal.open) return;                 // showModal 对已打开的 dialog 会抛 InvalidStateError
+    if (typeof modal.showModal === "function") modal.showModal();
+    else modal.classList.remove("hidden");  // 极旧 WebView2 兜底
+  }
+  function closeModal(modal) {
+    if (!modal) return;
+    if (typeof modal.close === "function") { if (modal.open) modal.close(); }
+    else modal.classList.add("hidden");
+  }
 
   function handleLink() {
     saveSelection();
@@ -1999,10 +2189,10 @@
     insertHTML(html);
   }
 
-  // 取消按钮：关闭其所在的 modal（用 closest 而非写死，避免漏掉 video / toolbar-settings 等弹窗）
+  // 取消按钮：关闭其所在的 dialog（用 closest 而非写死，避免漏掉 video / toolbar-settings 等弹窗）
   document.querySelectorAll("[data-close]").forEach((btn) => {
     btn.addEventListener("click", function () {
-      const modal = btn.closest(".modal");
+      const modal = btn.closest("dialog");
       if (modal) closeModal(modal);
     });
   });
@@ -2240,6 +2430,12 @@
     commitHistory();
     updatePlaceholder();
     scheduleAutosave();
+    // 手动 DOM 插入不触发 input 事件，下面这些原本由 input 处理器负责的同步要补齐
+    invalidateSplitMap();
+    invalidateFind();
+    refreshDirtyMark();
+    scheduleStatus();
+    if (currentFile && currentFile.kind === "markdown") scheduleOutline();
     if (splitMode) scheduleSyncEditorToSource(); // 手动 DOM 插入不触发 input，需显式同步
   }
   function insertAtCaretSource(text) {
@@ -2249,8 +2445,13 @@
     sourceView.value = v.slice(0, s) + text + v.slice(e);
     const pos = s + text.length;
     sourceView.selectionStart = sourceView.selectionEnd = pos;
+    // 同上：直接改 value 不触发 input，补齐失效与脏标记
+    invalidateSplitMap();
+    invalidateFind();
+    refreshDirtyMark();
     scheduleAutosave();
     scheduleHighlight();
+    scheduleStatus();
   }
   const emojiSearch = document.getElementById("emoji-search");
   if (emojiSearch) emojiSearch.addEventListener("input", function () { filterEmoji(emojiSearch.value); });
@@ -2622,7 +2823,7 @@
   function buildSlideSections(md) {
     if (!slidesContainer) return;
     const slides = splitSlides(md);
-    slidesContainer.innerHTML = "";
+    slidesContainer.replaceChildren();
     slides.forEach(function (chunk) {
       const section = document.createElement("section");
       section.innerHTML = mdToHtml(chunk);
@@ -2751,7 +2952,7 @@
       refreshDirtyMark();
       sourceView.focus();
     } else {
-      editor.innerHTML = "";
+      editor.replaceChildren();
     }
     history = [takeSnapshot()];
     historyIndex = 0;
@@ -2810,7 +3011,7 @@
     try {
       let lc = null;
       // 纯文本 / 源码模式（含分栏焦点在源码栏）以 textarea 为准，其余以富文本选区为准
-      const inSource = !!sourceView && (isText || sourceMode || document.activeElement === sourceView);
+      const inSource = !!sourceView && (isText || sourceMode || isSourceFocused());
       if (inSource) {
         lc = offsetToLineCol(sourceView.value.slice(0, sourceView.selectionStart || 0));
       } else {
@@ -3233,7 +3434,7 @@
     };
     input.addEventListener("blur", commit);
     input.addEventListener("keydown", function (ev) {
-      if (ev.key === "Enter") { ev.preventDefault(); input.blur(); }
+      if (ev.key === "Enter") { ev.preventDefault(); if (ev.isComposing || ev.keyCode === 229) return; input.blur(); }
       else if (ev.key === "Escape") { ev.preventDefault(); cancel(); }
     });
   }
@@ -3293,6 +3494,7 @@
     updatePlaceholder();
     updateToolbarState();
     scheduleAutosave();
+    scheduleEditorGutter(true);
   }
 
   /** 把 <table> 序列化为 GFM 表格（| a | b |\n|---|---|）。turndown 核心不支持表格，
@@ -3486,6 +3688,7 @@
     if (mdOutline) mdOutline.classList.add("hidden");
     const olBtn = toolbar.querySelector('[data-action="outline"]');
     if (olBtn) olBtn.classList.remove("active");
+    paintEditorGutter();   // 大纲收起后画布回到居中位置，行号栏跟着重算
   }
   function toggleMdOutline() {
     if (!currentFile || currentFile.kind !== "markdown") { showToast("大纲仅对 Markdown 文档可用"); return; }
@@ -3494,11 +3697,12 @@
     const olBtn = toolbar.querySelector('[data-action="outline"]');
     if (olBtn) olBtn.classList.toggle("active", open);
     if (open) buildMdOutline();
+    paintEditorGutter();   // 大纲展开会挤动画布，行号栏必须贴着新画布左缘
   }
   function buildMdOutline() {
     if (!mdOutlineList) return;
     const heads = editor ? editor.querySelectorAll("h1,h2,h3,h4,h5,h6") : [];
-    mdOutlineList.innerHTML = "";
+    mdOutlineList.replaceChildren();
     if (!heads.length) {
       const tip = document.createElement("div");
       tip.className = "pdf-outline-empty";
@@ -3840,7 +4044,7 @@
         epubPath = path;
         const toc = document.getElementById("epub-toc");
         if (toc) {
-          toc.innerHTML = "";
+          toc.replaceChildren();
           epubChapters.forEach(function (ch, i) {
             const item = document.createElement("div");
             item.className = "epub-toc-item";
@@ -3987,7 +4191,7 @@
     if (findInput) {
       findInput.addEventListener("input", runEpubFind);
       findInput.addEventListener("keydown", function (e) {
-        if (e.key === "Enter") { e.preventDefault(); epubFindGo(e.shiftKey ? -1 : 1); }
+        if (e.key === "Enter") { e.preventDefault(); if (e.isComposing || e.keyCode === 229) return; epubFindGo(e.shiftKey ? -1 : 1); }
       });
     }
     if (findCase) findCase.addEventListener("change", runEpubFind);
@@ -4133,6 +4337,7 @@
       });
       setStatus("已保存：" + path);
       savedSignature = contentSignature();   // 关闭保护基线：以"刚落盘的内容"为准
+      clearBackupRecord(path);               // 已落盘，这份副本不再需要自动恢复
       refreshDirtyMark();                    // 保存成功 = 回到基线，清除未保存标记
       if (kind === "markdown") {
         const lossy = detectMdFormatLoss();
@@ -4396,12 +4601,14 @@
 
   function applyZoom(scale, persist) {
     currentZoom = clampZoom(scale);
-    // 仅缩放编辑区"白底画布"的内容（.editor 与 .source-view 元素级 zoom），
-    // 工具栏、按钮等界面控件保持原尺寸不变。Chromium / WebView2 支持元素级 zoom。
-    if (editor) editor.style.zoom = String(currentZoom);
-    // 源码栏把 zoom 加在容器 .source-view-wrap 上（textarea 铺满容器，zoom 容器即同步缩放文本域）。
-    const sv = document.getElementById("source-view-wrap");
-    if (sv) sv.style.zoom = String(currentZoom);
+    // 只缩放正文字号：卡片宽度、工具栏、行号栏容器都不变（原先的元素级 zoom
+    // 会把 max-width:820px 的画布一起缩小，导致"缩小按钮"连布局一起缩）。
+    // 用 CSS 变量统一驱动编辑区、源码栏与行号栏，三个区域字号始终同步。
+    const root = document.documentElement;
+    root.style.setProperty("--editor-font-size", (16 * currentZoom) + "px");
+    root.style.setProperty("--source-font-size", (14 * currentZoom) + "px");
+    updateLineGutter();   // 字号变了，行号行高与滚动位置要跟着重算
+    scheduleEditorGutter(true);   // 渲染侧块位置/行高也跟着变
     const zl = document.getElementById("zoom-label");
     if (zl) zl.textContent = Math.round(currentZoom * 100) + "%";
     if (persist !== false) {
@@ -4482,6 +4689,7 @@
     sourceView.focus();
     highlightSource();
     refreshDirtyMark();   // 源码模式签名口径切换（以源码栏文本为准），刷新脏标记
+    paintEditorGutter();  // 进入纯源码：隐藏渲染侧行号
   }
 
   function exitSourceMode() {
@@ -4496,6 +4704,7 @@
     sourceFind = null;
     editor.focus();
     refreshDirtyMark();   // 回到可视化编辑：签名口径切回编辑器内容
+    paintEditorGutter();  // 退出纯源码：按新布局重算行号栏位置
   }
 
   /** 进入分栏：左渲染区 + 右源码并排显示，双向防抖同步 */
@@ -4520,6 +4729,12 @@
     sourceFind = null;
     highlightSource();
     saveConfig({ sourceSplit: true });
+    // 首开分栏时源码行号栏还停在启动时的空文档状态（只有 1 行），
+    // sourceView.value 刚写入当前文档，必须同步重绘，不能等用户编辑才补。
+    updateLineGutter(true);
+    // 分栏把画布宽度砍半、左缘移到灰边起点：行号层是 .editor-wrap 的绝对定位子项，
+    // 必须立刻按新几何重算 left，否则沿用单栏值会落进白画布。
+    paintEditorGutter();
   }
 
   /** 退出分栏（回到单视图可视化） */
@@ -4532,6 +4747,8 @@
     setSourceBtnActive();
     sourceFind = null;
     saveConfig({ sourceSplit: false });
+    // 退出分栏后画布回到居中宽卡：同样必须重算，否则行号贴着主窗口左侧。
+    paintEditorGutter();
   }
 
   function toggleSplitMode() {
@@ -4556,6 +4773,7 @@
     }
     const b = toolbar.querySelector('[data-action="softwrap"]');
     if (b) b.classList.toggle("active", softWrap);
+    updateLineGutter();   // 换行开/关会改变每行的视觉高度，行号要重排
     saveConfig({ softWrap: softWrap });
   }
 
@@ -4923,11 +5141,10 @@
     if (!matches.length) { setStatus("未找到：" + q); return; }
     const before = editor.innerHTML;
     // 按节点分组，组内从后往前替换，避免偏移错位
-    const byNode = {};
-    matches.forEach(function (m) { (byNode[m.node] || (byNode[m.node] = [])).push(m); });
+    const byNode = Object.groupBy(matches, function (m) { return m.node; });
     let count = 0;
     Object.keys(byNode).forEach(function (key) {
-      const list = byNode[key].slice().sort(function (a, b) { return b.start - a.start; });
+      const list = byNode[key].toSorted(function (a, b) { return b.start - a.start; });
       let text = list[0].node.textContent;
       list.forEach(function (m) {
         text = text.slice(0, m.start) + repl + text.slice(m.end);
@@ -5056,10 +5273,10 @@
     document.getElementById("find-replace-all").addEventListener("click", replaceAll);
     document.getElementById("find-close").addEventListener("click", closeFindBar);
     if (findInput) findInput.addEventListener("keydown", function (e) {
-      if (e.key === "Enter") { e.preventDefault(); doFind(true); }
+      if (e.key === "Enter") { e.preventDefault(); if (e.isComposing || e.keyCode === 229) return; doFind(true); }
     });
     if (replaceInput) replaceInput.addEventListener("keydown", function (e) {
-      if (e.key === "Enter") { e.preventDefault(); replaceCurrent(); }
+      if (e.key === "Enter") { e.preventDefault(); if (e.isComposing || e.keyCode === 229) return; replaceCurrent(); }
     });
   }
   // 分栏模式：记录当前聚焦的面板，使查找/替换跟随鼠标所在侧（左渲染区 / 右源码）
@@ -5177,6 +5394,7 @@
     if (splitMode) scheduleSyncEditorToSource();
     scheduleStatus();
     if (currentFile && currentFile.kind === "markdown") scheduleOutline();
+    scheduleEditorGutter(true);
   });
 
   /* 源码分栏：左渲染区 → 右源码（防抖写入，避免每键重绘） */
@@ -5233,6 +5451,222 @@
   }
 
   /* =====================================================================
+   * Markdown 渲染侧行号：每个顶层块左侧显示它在 .md 源文件里的起始行号
+   * 用与分栏联动相同的「逐块 turndown + 顺序 indexOf」办法，但源文本取自
+   * serializeMarkdown()：普通 WYSIWYG 模式下 sourceView 并不同步，只有
+   * 序列化结果才是「保存时会写盘的文本」，行号语义才与源码栏一致。
+   * 行号层挂在 .editor 外，不会被 turndown 吃进正文。
+   *
+   * 借鉴 Lexical 的 node key + editor.update()：
+   * - 每个顶层块有稳定 ID（data-mojian-block-id），块重排/局部更新不串号；
+   * - 所有行号 DOM 变更走「事务」：一批 add / move / remove 一次提交；
+   * - 滚动只更新已有条目的 top，不重建节点（DOM 身份保持稳定）。
+   * data-* 不会被 turndown 写进 .md，保存内容零变化。
+   * ===================================================================== */
+  let editorGutterMap = null;
+  let editorGutterTimer = null;
+  let editorGutterRaf = 0;
+  let blockIdSeq = 0;
+  const editorGutterNodes = new Map();   // blockId -> { chip, gap }
+  const gutterTxStats = { batches: 0, ops: 0, reused: 0, ids: 0 };
+  window.__MOJIAN_GUTTER_TX__ = gutterTxStats;
+
+  /** 稳定块 ID：同一 DOM 块始终拿到同一个 ID；turndown 序列化不会写出该属性 */
+  function blockIdOf(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) return null;
+    let id = node.getAttribute("data-mojian-block-id");
+    if (!id) {
+      id = "mb" + (++blockIdSeq);
+      node.setAttribute("data-mojian-block-id", id);
+    }
+    return id;
+  }
+
+  function editorGutterVisible() {
+    return !!(editorGutter && currentFile && currentFile.kind === "markdown" &&
+      !sourceMode && !textMode && !window.__pdfActive && !window.__epubActive);
+  }
+
+  function buildEditorGutterMap() {
+    if (!editorGutterVisible()) return null;
+    let mdText;
+    try { mdText = serializeMarkdown(); } catch (e) { return null; }
+    if (typeof mdText !== "string") return null;
+    ensureTurndownService();
+    if (!turndownService) return null;
+    const base = String(savedSignature == null ? "" : savedSignature);
+    const map = [];
+    let from = 0;
+    Array.prototype.forEach.call(editor.children, function (node) {
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      let frag;
+      try { frag = turndownService.turndown(node.outerHTML); } catch (e) { return; }
+      frag = String(frag).replace(/^\s+|\s+$/g, "");
+      if (!frag) return;
+      const id = blockIdOf(node);
+      // 一个块里用 <br>（行尾两空格硬换行）分行时，块的顶部只能标一个号；
+      // 按 turndown 产出的多行片段逐行定位，给每个 <br> 后的视觉行也标源行号。
+      const brs = Array.prototype.slice.call(node.querySelectorAll("br"));
+      const pieces = frag.split("\n");
+      if (brs.length && pieces.length === brs.length + 1) {
+        for (let k = 0; k < pieces.length; k++) {
+          const piece = pieces[k];
+          if (!piece) continue;
+          const idx = mdText.indexOf(piece, from);
+          if (idx < 0) continue;
+          map.push({
+            id: id, key: id + ":" + k, node: node,
+            anchor: k > 0 ? brs[k - 1] : node, afterBr: k > 0,
+            line: mdText.slice(0, idx).split("\n").length,
+            changed: base.indexOf(piece) < 0
+          });
+          from = idx + piece.length + 1;
+        }
+        return;
+      }
+      const idx = mdText.indexOf(frag, from);
+      if (idx < 0) return;
+      map.push({
+        id: id, key: id + ":0", node: node, anchor: node, afterBr: false,
+        line: mdText.slice(0, idx).split("\n").length,
+        changed: base.indexOf(frag) < 0
+      });
+      from = idx + frag.length;
+    });
+    return map;
+  }
+
+  /** 行号锚点的屏幕 y：块首用块顶部；<br> 用其后第一个字符的顶部 */
+  function gutterAnchorTop(entry, wrapRect) {
+    if (!entry.afterBr || !entry.anchor) {
+      return entry.node.getBoundingClientRect().top - wrapRect.top;
+    }
+    const br = entry.anchor;
+    const range = document.createRange();
+    range.setStartAfter(br);
+    const next = br.nextSibling;
+    if (next && next.nodeType === Node.TEXT_NODE && next.textContent.length) {
+      range.setEnd(next, 1);
+    } else if (next) {
+      range.setEndAfter(next);
+    } else {
+      return br.getBoundingClientRect().bottom - wrapRect.top;
+    }
+    return range.getBoundingClientRect().top - wrapRect.top;
+  }
+
+  /** 事务提交：一批 add / move / remove 合成一次 DOM 写入，节点身份保持不变 */
+  function commitGutterTx(tx) {
+    gutterTxStats.batches++;
+    gutterTxStats.ops += tx.adds.length + tx.removes.length + tx.moves;
+    gutterTxStats.ids = tx.ids.size;   // 只数稳定块 ID：一个块即使有 <br> 多行的行号也只算一个块
+    const frag = document.createDocumentFragment();
+    tx.adds.forEach(function (n) { frag.appendChild(n); });
+    if (frag.childNodes.length) editorGutter.appendChild(frag);
+    tx.removes.forEach(function (n) {
+      if (n.parentNode === editorGutter) editorGutter.removeChild(n);
+    });
+  }
+  function withGutterTx(draft) {
+    const tx = { adds: [], removes: [], moves: 0, ids: new Set() };
+    draft(tx);
+    commitGutterTx(tx);
+  }
+
+  function paintEditorGutter() {
+    if (!editorGutter || !editorWrap) return;
+    if (!editorGutterVisible()) {
+      editorGutter.classList.remove("visible");
+      withGutterTx(function (tx) {
+        Array.prototype.forEach.call(editorGutter.children, function (n) { tx.removes.push(n); });
+        editorGutterNodes.clear();
+      });
+      editorGutterMap = null;
+      return;
+    }
+    editorGutter.classList.add("visible");
+    // .editor-wrap 自身滚动时 absolute 层会随内容走，补上滚动量才留在视口顶部
+    editorGutter.style.top = (editorWrap.scrollTop || 0) + "px";
+    const wrapRect = editorWrap.getBoundingClientRect();
+    const edRect = editor.getBoundingClientRect();
+    // 与源码侧同款：行号栏贴在白画布的内边距里（用户选定样式），画布不右移、不吃宽度。
+    // 画布左内边距 40px，栏宽 24px + 2px 外移 = 26px，距正文仍有 14px 余量。
+    const outside = edRect.left - wrapRect.left;
+    editorGutter.style.left = (outside + 2) + "px";
+    editorGutter.style.setProperty("--gutter-width", "24px");
+    editorGutter.style.setProperty("--gutter-inset", "0px");
+    editorGutter.style.setProperty("--gutter-pad-x", "2px");
+    editorGutter.style.setProperty("--gutter-font-size", "12px");
+    if (!editorGutterMap) editorGutterMap = buildEditorGutterMap();
+    if (!editorGutterMap) return;
+    withGutterTx(function (tx) {
+      const keep = new Set();
+      let lastLine = -1, lastTop = -1;
+      editorGutterMap.forEach(function (entry) {
+        const id = entry.id || blockIdOf(entry.node);
+        const key = entry.key || (id + ":0");   // 同一块内 <br> 分行各有独立锚点，但共享块 ID
+        tx.ids.add(id);
+        let rec = editorGutterNodes.get(key);
+        if (!rec) { rec = { chip: null, gap: null }; editorGutterNodes.set(key, rec); }
+        else gutterTxStats.reused++;
+        const top = gutterAnchorTop(entry, wrapRect);
+        const onScreen = top >= -40 && top <= wrapRect.height + 40;
+        if (!rec.chip) {
+          rec.chip = document.createElement("div");
+          tx.adds.push(rec.chip);
+        }
+        const cls = "editor-gutter-line" + (entry.changed ? " changed" : "");
+        if (rec.chip.className !== cls) rec.chip.className = cls;
+        const num = String(entry.line);
+        if (rec.chip.textContent !== num) rec.chip.textContent = num;
+        const y = onScreen ? top + "px" : "-9999px";
+        if (rec.chip.style.top !== y) { rec.chip.style.top = y; tx.moves++; }
+        const disp = onScreen ? "block" : "none";
+        if (rec.chip.style.display !== disp) rec.chip.style.display = disp;
+        keep.add(key);
+
+        // 源行号不连续 = 中间有空行 / 多行块，淡 ⋯ 明示「这里跳过了几行」
+        const gapId = key + ":gap";
+        const needGap = onScreen && lastLine > 0 && entry.line > lastLine + 1;
+        let grec = editorGutterNodes.get(gapId);
+        if (needGap) {
+          if (!grec) { grec = { chip: null, gap: document.createElement("div") };
+            grec.gap.className = "editor-gutter-gap";
+            grec.gap.textContent = "⋯";
+            editorGutterNodes.set(gapId, grec); tx.adds.push(grec.gap); }
+          const gy = ((lastTop + top) / 2) + "px";
+          if (grec.gap.style.top !== gy) { grec.gap.style.top = gy; tx.moves++; }
+          if (grec.gap.style.display !== "block") grec.gap.style.display = "block";
+          keep.add(gapId);
+        } else if (grec && grec.gap && grec.gap.style.display !== "none") {
+          grec.gap.style.display = "none";
+        }
+        if (onScreen) { lastLine = entry.line; lastTop = top; }
+      });
+      editorGutterNodes.forEach(function (rec, id) {
+        if (keep.has(id)) return;
+        [rec.chip, rec.gap].forEach(function (n) { if (n && n.parentNode === editorGutter) tx.removes.push(n); });
+        editorGutterNodes.delete(id);
+      });
+    });
+  }
+
+  /** rebuild=true 重建块↔源行映射（内容/基线变化）；滚动时传 false 只重定位 */
+  function scheduleEditorGutter(rebuild) {
+    if (rebuild) {
+      editorGutterMap = null;
+      if (editorGutterTimer) clearTimeout(editorGutterTimer);
+      editorGutterTimer = setTimeout(function () { editorGutterTimer = null; paintEditorGutter(); }, 120);
+      return;
+    }
+    if (editorGutterRaf) return;
+    editorGutterRaf = requestAnimationFrame(function () {
+      editorGutterRaf = 0;
+      paintEditorGutter();
+    });
+  }
+
+  /* =====================================================================
    * 分栏联动：编辑位置 ↔ 源码位置（仅 Markdown 文档）
    * 映射原理：对编辑区每个顶层块单独 turndown 得到片段，按文档顺序在源码
    * 文本中顺序 indexOf，得到每个块在源码中的精确 [start,end) 区间；任一侧
@@ -5245,7 +5679,7 @@
   let linkEditorScrollTimer = null;
   let linkSourceScrollTimer = null;
 
-  function invalidateSplitMap() { splitMapCache = null; }
+  function invalidateSplitMap() { splitMapCache = null; editorGutterMap = null; }
 
   function splitLinkEnabled() {
     return splitMode && !window.__pdfActive && !window.__epubActive &&
@@ -5269,7 +5703,7 @@
         if (!frag) return;
         const idx = mdText.indexOf(frag, from);
         if (idx >= 0) {
-          map.push({ node: node, start: idx, end: idx + frag.length });
+          map.push({ id: blockIdOf(node), node: node, start: idx, end: idx + frag.length });
           from = idx + frag.length;
         }
       });
@@ -5365,6 +5799,11 @@
       splitScrollSourceTo(anchor.start, false);
     }, 120);
   });
+
+  /* 渲染侧行号：普通模式滚 .editor-wrap、分栏模式滚 .editor，两个都要重定位 */
+  editor.addEventListener("scroll", function () { scheduleEditorGutter(false); });
+  editorWrap.addEventListener("scroll", function () { scheduleEditorGutter(false); });
+  window.addEventListener("resize", function () { scheduleEditorGutter(true); });
 
   /* 右 → 左：源码光标移动（点击/方向键）跟随 */
   ["keyup", "mouseup"].forEach(function (evt) {
@@ -5540,7 +5979,11 @@
     else if (sourceMode) recordInput(); // 纯源码模式：编辑纳入撤销栈（由 takeSnapshot 记录源码文本）
     scheduleHighlight();
   });
-  sourceView.addEventListener("scroll", syncHlScroll);
+  sourceView.addEventListener("scroll", function () {
+    syncHlScroll();
+    if (lineGutter) lineGutter.scrollTop = sourceView.scrollTop;
+    if (colSel) renderColSelection();
+  });
 
   editor.addEventListener("focus", updatePlaceholder);
   editor.addEventListener("blur", updatePlaceholder);
@@ -5554,6 +5997,199 @@
   // textarea 的光标移动不总是触发 document selectionchange，补两个事件保证状态栏实时跟手
   sourceView.addEventListener("keyup", scheduleStatus);
   sourceView.addEventListener("click", scheduleStatus);
+  // 源码栏裸 Tab 插入缩进，不跳焦点；Shift/Ctrl/Alt+Tab 保留原生导航
+  sourceView.addEventListener("keydown", function (e) {
+    if (e.key !== "Tab" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    insertAtCaretSource(TAB_INDENT);
+    if (sourceMode) recordInput();          // 直接改 value 不触发 input，手动补记撤销点
+    if (splitMode) scheduleSyncSourceToEditor();
+  });
+
+  /** Tab 键插入的缩进内容；默认 4 空格（Markdown 稳定），需真 tab 字符时改成 "\t" 即可 */
+  const TAB_INDENT = "    ";
+
+  /* ---------- 源码/文本模式：Alt+Shift+鼠标拖矩形（列块）选区 ----------
+     浏览器 textarea 原生只支持连续选区，这里用半透明 overlay 显示矩形块，
+     复制 / 剪切 / 删除 / 直接输入按「逐行同一列区间」自行处理。 */
+  const colOverlay = document.getElementById("col-select-overlay");
+  const colModeBtn = document.getElementById("col-mode-btn");
+  let colSel = null;          // { start:{line,col}, end:{line,col} }
+  let colDragging = false;
+  let colSavedWrap = null;
+  let colMode = false;        // 显式列选模式：开启后无需修饰键，直接拖
+  function setColMode(on) {
+    const prev = colMode;
+    colMode = !!on;
+    // CM6 原生矩形选区按 Alt 触发，Windows 常被系统截获；把按钮模式同步给它
+    window.__MOJIAN_COL_MODE__ = colMode;
+    if (colModeBtn) colModeBtn.classList.toggle("active", colMode);
+    if (colMode) {
+      // 矩形列选要求「一行 = 一个视觉行」才能按列对齐：进入模式即关自动换行，
+      // 退出时恢复用户原偏好（colSavedWrap 由这里统一持有，拖动期间不重复保存）。
+      if (!prev && colSavedWrap === null) {
+        colSavedWrap = sourceView.wrap;
+        setSoftWrap(false);
+      }
+      setStatus("列选模式：已关自动换行，拖动选择矩形块，Esc 退出");
+      sourceView.focus();
+    } else {
+      clearColSelection();
+      if (colSavedWrap !== null) {
+        setSoftWrap(colSavedWrap !== "off");
+        colSavedWrap = null;
+      }
+    }
+  }
+  if (colModeBtn) colModeBtn.addEventListener("click", function () { setColMode(!colMode); });
+
+  function sourceMetrics() {
+    const cs = getComputedStyle(sourceView);
+    const fs = parseFloat(cs.fontSize) || 14;
+    const lh = parseFloat(cs.lineHeight) || fs * 1.6;
+    const canvas = sourceMetrics._c || (sourceMetrics._c = document.createElement("canvas"));
+    const ctx = canvas.getContext("2d");
+    ctx.font = fs + "px " + (cs.fontFamily || "monospace");
+    const cw = ctx.measureText("M").width || fs * 0.6;
+    return { cw: cw, lh: lh, padL: parseFloat(cs.paddingLeft) || 0, padT: parseFloat(cs.paddingTop) || 0 };
+  }
+  function pointToCell(e) {
+    const m = sourceMetrics();
+    const r = sourceView.getBoundingClientRect();
+    const x = e.clientX - r.left - m.padL + sourceView.scrollLeft;
+    const y = e.clientY - r.top - m.padT + sourceView.scrollTop;
+    const lines = sourceView.value.split("\n");
+    const line = Math.max(0, Math.min(lines.length - 1, Math.floor(y / m.lh)));
+    const col = Math.max(0, Math.min(lines[line].length, Math.round(x / m.cw)));
+    return { line: line, col: col };
+  }
+  function colRange() {
+    const a = colSel.start, b = colSel.end;
+    return {
+      l1: Math.min(a.line, b.line), l2: Math.max(a.line, b.line),
+      c1: Math.min(a.col, b.col), c2: Math.max(a.col, b.col),
+    };
+  }
+  function renderColSelection() {
+    if (!colOverlay) return;
+    colOverlay.replaceChildren();
+    if (!colSel) { colOverlay.style.display = "none"; return; }
+    colOverlay.style.display = "block";
+    const m = sourceMetrics(), r = colRange();
+    const lines = sourceView.value.split("\n");
+    for (let i = r.l1; i <= r.l2; i++) {
+      const len = (lines[i] || "").length;
+      const from = Math.min(r.c1, len), to = Math.min(r.c2, Math.max(from, len));
+      if (to <= from) continue;
+      const d = document.createElement("div");
+      d.className = "col-select-rect";
+      d.style.left = (m.padL + from * m.cw - sourceView.scrollLeft) + "px";
+      d.style.top = (m.padT + i * m.lh - sourceView.scrollTop) + "px";
+      d.style.width = ((to - from) * m.cw) + "px";
+      d.style.height = m.lh + "px";
+      colOverlay.appendChild(d);
+    }
+  }
+  function clearColSelection() {
+    if (!colSel) return;
+    colSel = null;
+    renderColSelection();
+    // 按钮列选模式下换行由 setColMode 统一持有，清选区不恢复；
+    // 修饰键临时拖动（无按钮模式）仍在清选区时恢复原换行状态。
+    if (!colMode && colSavedWrap !== null) {
+      setSoftWrap(colSavedWrap !== "off");
+      colSavedWrap = null;
+    }
+  }
+  function getColText() {
+    if (!colSel) return "";
+    const lines = sourceView.value.split("\n"), r = colRange(), out = [];
+    for (let i = r.l1; i <= r.l2; i++) out.push((lines[i] || "").slice(r.c1, r.c2));
+    return out.join("\n");
+  }
+  /** 删除矩形选区内容，返回原选区首行的起点供插入使用 */
+  function deleteColText() {
+    if (!colSel) return null;
+    const lines = sourceView.value.split("\n"), r = colRange();
+    const pos = lines.slice(0, r.l1).reduce(function (n, s) { return n + s.length + 1; }, 0) + r.c1;
+    for (let i = r.l1; i <= r.l2; i++) {
+      const s = lines[i] || "";
+      lines[i] = s.slice(0, r.c1) + s.slice(r.c2);
+    }
+    sourceView.value = lines.join("\n");
+    sourceView.setSelectionRange(pos, pos);
+    sourceView.dispatchEvent(new Event("input", { bubbles: true }));
+    clearColSelection();
+    return pos;
+  }
+  async function copyColText(cut) {
+    if (!colSel) return;
+    const text = getColText();
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+      else {
+        const tmp = document.createElement("textarea");
+        tmp.value = text; document.body.appendChild(tmp); tmp.select();
+        try { document.execCommand("copy"); } catch (e) {}
+        tmp.remove();
+      }
+    } catch (e) {}
+    if (cut) deleteColText();
+  }
+  sourceView.addEventListener("mousedown", function (e) {
+    // Alt+Shift 在 Windows 会被输入法切换截获，故同时支持 Ctrl+Shift；
+    // 另有源码栏右上角「列选」按钮，进入模式后无需任何修饰键。
+    const byKey = e.shiftKey && (e.altKey || e.ctrlKey);
+    if (e.button !== 0 || (!byKey && !colMode)) { clearColSelection(); return; }
+    e.preventDefault();
+    colSel = { start: pointToCell(e), end: pointToCell(e) };
+    colDragging = true;
+    // 列坐标映射按「无软换行」计算，拖动期间临时关掉 wrap，退出选区时恢复
+    if (colSavedWrap === null) {
+      colSavedWrap = sourceView.wrap;
+      sourceView.wrap = "off";
+      sourceView.classList.add("wrap-off");
+    }
+    renderColSelection();
+  });
+  document.addEventListener("mousemove", function (e) {
+    if (!colDragging || !colSel) return;
+    colSel.end = pointToCell(e);
+    renderColSelection();
+  });
+  document.addEventListener("mouseup", function () {
+    if (!colDragging) return;
+    colDragging = false;
+    sourceView.focus();
+  });
+  // Esc 兜底：焦点可能在「列选」按钮上而不是文本域
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || (!colMode && !colSel)) return;
+    e.preventDefault();
+    setColMode(false);
+  });
+  sourceView.addEventListener("keydown", function (e) {
+    if (!colSel) return;
+    if (e.key === "Escape") { e.preventDefault(); setColMode(false); return; }
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && (e.key === "c" || e.key === "x")) {
+      e.preventDefault(); copyColText(e.key === "x"); return;
+    }
+    if (e.key === "Backspace" || e.key === "Delete") {
+      e.preventDefault(); deleteColText(); return;
+    }
+    if (!mod && !e.altKey && e.key.length === 1) {
+      // 直接输入：先删矩形块，再在原点插入字符
+      e.preventDefault();
+      const pos = deleteColText();
+      if (pos !== null) {
+        const v = sourceView.value;
+        sourceView.value = v.slice(0, pos) + e.key + v.slice(pos);
+        sourceView.setSelectionRange(pos + 1, pos + 1);
+        sourceView.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    }
+  });
 
   /** 当前选区是否位于列表项（li）内，用于决定 Tab 是否执行缩进 */
   function isSelectionInList() {
@@ -5571,10 +6207,21 @@
   }
 
   editor.addEventListener("keydown", function (e) {
-    // 列表内 Tab / Shift+Tab 缩进 / 取消缩进（contenteditable 默认 Tab 会跳焦点）
-    if (e.key === "Tab" && isSelectionInList()) {
+    // 裸 Tab（非列表区）插入缩进；Shift+Tab 留给焦点导航，Ctrl/Alt+Tab 留给系统/标签切换
+    if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (isSelectionInList()) {
+        e.preventDefault();
+        runCommand("indent");
+      } else {
+        e.preventDefault();
+        insertAtCaretEditor(TAB_INDENT);
+      }
+      return;
+    }
+    // 列表内 Shift+Tab 取消缩进（contenteditable 默认 Tab 会跳焦点）
+    if (e.key === "Tab" && e.shiftKey && isSelectionInList()) {
       e.preventDefault();
-      runCommand(e.shiftKey ? "outdent" : "indent");
+      runCommand("outdent");
       return;
     }
     const mod = e.ctrlKey || e.metaKey;
@@ -5681,7 +6328,7 @@
       if (!isNaN(z) && z >= 0.5 && z <= 2) applyZoom(z, false);
     } catch (e) {}
     // 多标签下视图模式按标签独立保存与恢复，不再用全局 sourceSplit 默认值强制首标签分栏。
-    // 会话恢复：按上次保存的路径列表逐个重开标签（未保存内容不恢复，由临时副本兜底）。
+    // 会话恢复：按上次保存的路径列表逐个重开标签，再把上次「不保存」丢弃的副本内容自动恢复进去。
     // 兼容旧版纯字符串数组与新三件套 { path, scroll }；scroll 为上次离开前的滚动位置。
     const savedRaw = Array.isArray(appConfig.openTabs) ? appConfig.openTabs : [];
     for (let i = 0; i < savedRaw.length; i++) {
@@ -5692,6 +6339,7 @@
       const sc = (typeof e === "object" && e.scroll) ? e.scroll : null;
       try { await openPathInTab(p, { scroll: sc }); } catch (e2) {}
     }
+    try { await restoreUnsavedBackups(); } catch (e2) {}   // 副本自动恢复：不阻塞后续启动文件
     // 启动文件来源（优先级：多实例「新建」注入 > 多实例打开注入 > 命令行参数）；
     // 与会话恢复去重：同路径只激活，不重复开标签。
     if (window.__NEW_KIND__) {

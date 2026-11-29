@@ -10,6 +10,9 @@
     --color-primary-soft: #dbeafe;
     --radius: 6px;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 1px 1px rgba(0, 0, 0, 0.04);
+    /* 正文字号由「缩小/放大」按钮调整；只影响文字，不改卡片宽度与界面布局 */
+    --editor-font-size: 16px;
+    --source-font-size: 14px;
   }
 
   /* 统一隐藏：任何带 .hidden 的元素一律隐藏（覆盖 .toolbar/.pdf-root 等的 display:flex）。
@@ -350,10 +353,10 @@
   .tab-menu button:disabled { opacity: 0.45; }
   .tab-menu-sep { height: 1px; margin: 4px 2px; background: var(--color-border); }
 
-  /* 标签上的收藏星标（已收藏标签显示） */
+  /* 标签上的收藏心形标记（已收藏标签显示） */
   .tab-star {
     flex: 0 0 auto;
-    color: #d97706;   /* 琥珀色，与脏点同色系 */
+    color: #2563eb;   /* 蓝色，与收藏菜单图标一致 */
     font-size: 11px;
     line-height: 1;
   }
@@ -410,7 +413,7 @@
     text-align: left;
     cursor: default;
   }
-  .fav-item .fav-ico { color: #d97706; flex: 0 0 auto; }
+  .fav-item .fav-ico { color: #2563eb; flex: 0 0 auto; }
   .fav-item .fav-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fav-item .del {
     flex: 0 0 auto;
@@ -664,6 +667,22 @@
   .tb-word-moves { display: flex; gap: 8px; margin-top: 8px; }
   .tb-word-moves button { flex: 1; }
 
+  /* 设置弹窗：滚动条收进内容区，外层圆角不被吃掉 */
+  #toolbar-settings .modal-card { overflow: hidden; }
+  .tb-scroll-body {
+    overflow-y: auto;
+    max-height: calc(88vh - 110px);
+    margin: 0 -8px;
+    padding: 0 8px;
+  }
+  .tb-scroll-body::-webkit-scrollbar { width: 8px; }
+  .tb-scroll-body::-webkit-scrollbar-thumb {
+    background: var(--color-border-strong);
+    border-radius: 8px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+
   /* 定制弹窗 Tab（工具栏 / 文件关联） */
   .tb-tabs {
     display: flex;
@@ -739,6 +758,7 @@
 
   /* ============================ 编辑区 ============================ */
   .editor-wrap {
+    position: relative;       /* 渲染侧行号层的定位基准 */
     flex: 1 1 auto;
     min-height: 0;            /* 关键：允许在 flex 列中收缩并内部滚动，避免撑高整个 body */
     overflow: auto;
@@ -755,21 +775,75 @@
     min-height: 100%;         /* 至少铺满可视区（减去 wrap 上下 padding）；内容更长则自然撑高 */
     align-self: auto;         /* 跟随容器 flex-start，不被 stretch 锁高 */
     background: var(--color-surface);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius);
-    box-shadow: var(--shadow);
+    /* 与源码画布同款「贴灰边、无边框无圆角无阴影」，不再是浮在灰底上的独立卡片。
+       contain: paint + overflow:hidden 保留，继续兜底内联 SVG / 第三方 fixed 弹窗逃逸。 */
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
     padding: 32px 40px;
     outline: none;
     line-height: 1.7;
-    font-size: 16px;
+    font-size: var(--editor-font-size);
     overflow: hidden;         /* 兜底：内联 SVG 等超宽内容不会逃出白底卡片盖住主界面 */
     /* 关键：使编辑区成为 fixed/absolute 后代的包含块并裁剪到卡片内，
        防止被加载网页里的弹窗/遮罩（position:fixed）脱离编辑区覆盖顶部工具栏与菜单按钮 */
     contain: paint;
   }
 
-  .editor:focus {
-    border-color: var(--color-primary);
+
+  /* Markdown 渲染侧行号栏：每个顶层块左侧标出它在 .md 源文件里的起始行号。
+     放在 .editor 外（.editor-wrap 内），不会被 turndown 序列化进正文；
+     pointer-events:none 不挡编辑，滚动时由 JS 重新定位。仅 Markdown 且渲染模式显示。
+     用户定版：与源码侧同款「行号在白画布内边距里、24px 白底窄条 + 琥珀小标记」，
+     画布不右移，行号只占画布左内边距 40px 中的 26px，距正文仍有 14px。 */
+  .editor-gutter {
+    display: none;
+    position: absolute;
+    left: 0; top: 0;
+    --gutter-width: 24px;
+    --gutter-inset: 0px;
+    --gutter-pad-x: 2px;
+    --gutter-font-size: 12px;
+    width: var(--gutter-width);
+    background: var(--color-surface);
+    z-index: 3;
+    pointer-events: none;
+    font-family: Consolas, Menlo, Monaco, "Courier New", monospace;
+    font-size: var(--gutter-font-size);
+    line-height: 1.6;   /* 与源码侧 line-gutter 一致 */
+    color: var(--color-muted);
+    text-align: right;
+  }
+  .editor-gutter.visible { display: block; }
+  .editor-gutter-line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 1.6em;
+    padding: 0 var(--gutter-pad-x);
+    box-sizing: border-box;
+    border-radius: 2px;
+    line-height: 1.6;
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .editor-gutter-line.changed {
+    color: #b45309;
+    background: #fef3c7;
+    font-weight: 600;
+    border-radius: 2px;
+  }
+  /* 两个渲染块之间的源行号有缺口（空行 / 跨行块）时，淡显 ⋯ 提示，避免被误读为漏号错位 */
+  .editor-gutter-gap {
+    position: absolute;
+    right: var(--gutter-inset);
+    padding: 0 var(--gutter-pad-x);
+    color: var(--color-muted);
+    opacity: 0.42;
+    font-size: 10px;
+    line-height: 1;
+    white-space: nowrap;
   }
 
   /* 空内容占位提示（right 同步内边距：分栏窄卡下文案在内容区宽度内换行，
@@ -950,10 +1024,10 @@
     border: 1px solid var(--color-border);
     border-radius: var(--radius);
     box-shadow: var(--shadow);
-    padding: 24px 28px;
+    padding: 24px 28px 24px 68px;   /* 左侧留出 48px 行号栏 */
     outline: none;
     line-height: 1.6;
-    font-size: 14px;
+    font-size: var(--source-font-size);
     font-family: Consolas, Menlo, Monaco, "Courier New", monospace;
     color: var(--color-text);
     resize: none;
@@ -965,6 +1039,40 @@
   }
   /* 文本只读来源（如某些不可写回文件）时底色略区别；可编辑文本不设 readonly，不触发 */
   .source-view[readonly] { background: var(--color-bg); }
+
+  /* CodeMirror 6 源码栏：原 textarea 仅保留几何（visibility:hidden），CM6 覆盖其上。
+     字体 / 行高 / 内边距与 .source-view 严格一致，自研行号栏才能继续对齐。
+     禁用时适配器不启用，这些节点根本不存在，原生 textarea 零回归。 */
+  .cm6-host {
+    display: none;
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .editor-wrap.source .cm6-host,
+  .editor-wrap.split .cm6-host { display: block; }
+  .cm6-host .cm-editor {
+    height: 100%;
+    font-family: Consolas, Menlo, Monaco, "Courier New", monospace;
+    font-size: var(--source-font-size);
+    line-height: 1.6;
+    background: transparent;
+  }
+  .cm6-host .cm-editor.cm-focused { outline: none; }
+  .cm6-host .cm-scroller {
+    font-family: inherit;
+    line-height: 1.6;
+    padding: 24px 28px 24px 68px;
+  }
+  .cm6-host .cm-content { padding: 0; }
+  .cm6-host .cm-line { padding: 0; }
+  .cm6-host .cm-cursor { border-left-color: var(--color-text); }
+  /* CM6 原生矩形选区支持 Alt+拖，但 Windows 上 Alt 常被系统/输入法截获；
+     保留「列选」按钮与 Ctrl+Shift+拖作为可靠入口，按钮亮起后直接拖即可。 */
   /* 源码栏改为单层可见 textarea：所见即所选即所查，不再叠加透明/彩色双图层。
      旧方案用「透明 textarea + 下方 .source-hl 彩色层」叠加，易出现显示与框选/查找内容错位、
      两层文字同时可见等问题，故废弃叠加层，.source-hl 已在下方 display:none 隐藏。 */
@@ -983,8 +1091,122 @@
     overflow: hidden;
   }
 
-  /* 语法高亮叠加层：垫在 textarea 下方，字体/字号/行高/padding/white-space 与 textarea 完全一致 */
+  /* 源码/文本模式左侧行号栏：与 textarea 同步滚动；相对保存时的基线标出修改行 */
+  .line-gutter {
+    display: none;
+    position: absolute;
+    top: 0; left: 0; bottom: 0;
+    width: 56px;
+    box-sizing: border-box;
+    padding: 24px 8px 24px 0;
+    overflow: hidden;
+    background: var(--color-bg);
+    border-right: 1px solid var(--color-border);
+    border-radius: var(--radius) 0 0 var(--radius);
+    font-family: Consolas, Menlo, Monaco, "Courier New", monospace;
+    font-size: var(--source-font-size);
+    line-height: 1.6;
+    color: var(--color-muted);
+    text-align: right;
+    user-select: none;
+    pointer-events: none;
+    z-index: 3;
+  }
+  .editor-wrap.source .line-gutter,
+  .editor-wrap.split .line-gutter { display: block; }
+  /* 用户定版：两侧行号都「在白画布内边距里」——24px 白底窄条 + 琥珀圆角标记，
+     与渲染侧同款 token（24px / 12px / 1.6）。源码画布不右移，文字距 wrap 左仍为 32px。 */
+  .editor-wrap.source .line-gutter,
+  .editor-wrap.split .line-gutter {
+    width: 24px;
+    padding: 24px 0;
+    background: var(--color-surface);
+    border-right: none;
+    border-radius: 0;
+    font-size: 12px;
+    line-height: 1.6;
+  }
+  .editor-wrap.source .source-view,
+  .editor-wrap.split .source-view {
+    left: 0;
+    right: 0;
+    width: 100%;
+    padding-left: 32px;
+  }
+  .editor-wrap.source .cm6-host,
+  .editor-wrap.split .cm6-host {
+    left: 0;
+    right: 0;
+    width: 100%;
+  }
+  .editor-wrap.source .cm6-host .cm-scroller,
+  .editor-wrap.split .cm6-host .cm-scroller { padding-left: 32px; }
+  /* 源码画布本身也按「贴灰边、无边框无圆角」处理：不再是浮在灰底上的独立圆角卡片。
+     textarea 与 CM6 host 同款处理，禁用 CM6 时视觉一致。 */
+  .editor-wrap.source .source-view,
+  .editor-wrap.split .source-view,
+  .editor-wrap.source .cm6-host,
+  .editor-wrap.split .cm6-host {
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  /* 两侧的行号块同款：占满 24px 栏宽的琥珀圆角标记，与渲染侧 .editor-gutter-line 一致。
+     JS 会按视觉行高写 style.height（软换行镜像测量），这里只管宽度与对齐。 */
+  .gutter-line {
+    display: block;
+    width: 100%;
+    height: 1.6em;
+    padding: 0 2px;
+    border-radius: 2px;
+    line-height: 1.6;
+    text-align: right;
+    white-space: pre;
+    font-variant-numeric: tabular-nums;
+    box-sizing: border-box;
+  }
+  .gutter-line.changed { color: #b45309; background: #fef3c7; font-weight: 600; }
+
+  /* Alt+Shift 拖动矩形选区：半透明蓝色块叠加在源码栏上 */
+  .col-select-overlay {
+    display: none;
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 4;
+  }
+  .col-select-rect {
+    position: absolute;
+    box-sizing: border-box;
+    background: rgba(37, 99, 235, 0.22);
+    border: 1px solid rgba(37, 99, 235, 0.55);
+  }
+  /* 列选模式开关：源码/分栏模式下浮在文本域右上角，给 Alt+Shift 被系统输入法占用时的可靠入口 */
+  .col-mode-btn {
+    display: none;
+    position: absolute;
+    top: 6px; right: 18px;
+    z-index: 5;
+    padding: 2px 8px;
+    border: 1px solid var(--color-border);
+    border-radius: 4px;
+    background: var(--color-surface);
+    color: var(--color-muted);
+    font-size: 12px;
+    line-height: 1.5;
+    cursor: pointer;
+  }
+  .editor-wrap.source .col-mode-btn,
+  .editor-wrap.split .col-mode-btn { display: block; }
+  .col-mode-btn:hover { color: var(--color-text); }
+  .col-mode-btn.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+
+  /* 废弃的语法高亮叠加层：必须 display:none。
+     它会以 inset:0 铺满 .source-view-wrap，白色背景 + 1px 边框 + 圆角阴影盖住 24px 灰边，
+     导致源码侧行号落在「画布内」、比渲染侧多一条竖线和一个白底卡片。CM6 / 原生 textarea 都不再需要它。 */
   .source-hl {
+    display: none;
     position: absolute;
     inset: 0;
     z-index: 1;
@@ -1067,17 +1289,30 @@
   }
 
   /* ============================ 弹层 / 对话框 ============================ */
-  .modal {
-    position: fixed;
-    inset: 0;
+  /* 原生 <dialog>：未打开时浏览器默认 display:none；打开时 modal 自动置顶层 + 焦点约束。
+   * 不要在 dialog 上无条件写 display，否则会覆盖关闭态。 */
+  dialog {
+    border: none;
+    padding: 0;
+    background: transparent;
+    overflow: visible;
+    max-width: none;
+    max-height: none;
+  }
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+  dialog::backdrop {
     background: rgba(17, 24, 39, 0.45);
+    overflow: hidden;              /* ::backdrop 默认是 visible，不吃 overscroll-behavior */
+    overscroll-behavior: contain;
+  }
+  dialog[open] {
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 50;
   }
-
-  .modal.hidden { display: none; }
+  dialog:not([open]) { display: none; }
 
   .modal-card {
     background: var(--color-surface);
@@ -1410,7 +1645,7 @@
     --color-primary-soft: #27374d;
     --shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.3);
   }
-  [data-theme="dark"] .modal { background: rgba(0, 0, 0, 0.6); }
+  [data-theme="dark"] dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
   [data-theme="dark"] .toast { background: #2a2f37; }
   [data-theme="dark"] .editor code,
   [data-theme="dark"] .editor pre { background: #20242b; }
@@ -2114,6 +2349,21 @@
    * 首 hover 不弹、需指针经过其他元素触发一次系统绘制后才弹）
    * 由 tooltip.js 统一驱动，hover 延时弹出 [data-tip] 元素的提示。
    * ===================================================================== */
+  /* popover="hint" 自带顶层，但浏览器默认样式会把提示放在视口中央；
+   * 脚本按 data-tip 触发元素计算 left/top，这里只负责外观与显隐。 */
+  .mtip[popover] {
+    inset: auto;
+    margin: 0;
+    border: 0;
+  }
+  .mtip:is(:popover-open, .\:popover-open),
+  .mtip.show {
+    opacity: 1;
+    transform: none;
+  }
+  @supports not selector(:popover-open) {
+    .mtip[popover]:not(.\:popover-open) { display: none; }
+  }
   .mtip {
     position: fixed;
     z-index: 2147483600;

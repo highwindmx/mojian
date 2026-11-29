@@ -370,7 +370,7 @@ window.PDFApp = (function () {
   function renderPdfToolbar() {
     if (!pdfToolbar) return;
     const cfg = getPdfToolbarConfig();
-    pdfToolbar.innerHTML = "";
+    pdfToolbar.replaceChildren();
     let lastWasDivider = true;
     cfg.order.forEach(function (token) {
       if (token === "__divider__") {
@@ -478,7 +478,7 @@ window.PDFApp = (function () {
       if (!isNaN(n)) goToPage(n);
     });
     jump.addEventListener("keydown", function (e) {
-      if (e.key === "Enter") { e.preventDefault(); const n = parseInt(jump.value, 10); if (!isNaN(n)) goToPage(n); }
+      if (e.key === "Enter") { e.preventDefault(); if (e.isComposing || e.keyCode === 229) return; const n = parseInt(jump.value, 10); if (!isNaN(n)) goToPage(n); }
     });
   }
 
@@ -552,7 +552,7 @@ window.PDFApp = (function () {
     const pj = $("pdf-page-jump");
     if (pj) {
       pj.addEventListener("change", function () { const n = parseInt(pj.value, 10); if (!isNaN(n)) goToPage(n); });
-      pj.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); const n = parseInt(pj.value, 10); if (!isNaN(n)) goToPage(n); } });
+      pj.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); if (e.isComposing || e.keyCode === 229) return; const n = parseInt(pj.value, 10); if (!isNaN(n)) goToPage(n); } });
     }
     const pv = $("pdf-prev"), nx = $("pdf-next");
     if (pv) pv.addEventListener("click", function () { goToPage(currentPage - 1); });
@@ -641,7 +641,7 @@ window.PDFApp = (function () {
     if (mergeOkBtn) mergeOkBtn.addEventListener("click", onMergeOk);
 
     if (findInput) {
-      findInput.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); runSearch(findInput.value); } });
+      findInput.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); if (e.isComposing || e.keyCode === 229) return; runSearch(findInput.value); } });
       // 输入即查（防抖）：新输入会让 searchSeq 自增，旧查找在循环里自动放弃，避免卡顿/串结果
       let _t = null;
       findInput.addEventListener("input", function () {
@@ -741,8 +741,16 @@ window.PDFApp = (function () {
     });
   }
 
-  function openModal(m) { if (m) m.classList.remove("hidden"); }
-  function closeModal(m) { if (m) m.classList.add("hidden"); }
+  function openModal(m) {
+    if (!m || m.open) return;
+    if (typeof m.showModal === "function") m.showModal();
+    else m.classList.remove("hidden");
+  }
+  function closeModal(m) {
+    if (!m) return;
+    if (typeof m.close === "function") { if (m.open) m.close(); }
+    else m.classList.add("hidden");
+  }
   function hideAnnoBar() { if (annoBar) annoBar.classList.add("hidden"); }
 
   function setupScrollTracking() {
@@ -857,7 +865,7 @@ window.PDFApp = (function () {
   /* 建所有页/缩略图空壳（占位 + 供 IntersectionObserver 监听），再渲染首屏，
    * 其余页面与缩略图在滚动进入视口时由 ensureLazyObservers 懒渲染。 */
   async function mountShellsAndRender() {
-    pagesEl.innerHTML = ""; thumbsEl.innerHTML = ""; outlineEl.innerHTML = "";
+    pagesEl.replaceChildren(); thumbsEl.replaceChildren(); outlineEl.replaceChildren();
     renderedPages = new Set(); renderedThumbs = new Set();
     if (pageCache) pageCache.clear();
     visiblePages.clear(); renderingPages.clear();
@@ -934,14 +942,14 @@ window.PDFApp = (function () {
     if (thumbObserver) { thumbObserver.disconnect(); thumbObserver = null; }
     if (pageCache) pageCache.clear();
     visiblePages.clear(); renderingPages.clear();
-    pagesEl.innerHTML = ""; thumbsEl.innerHTML = ""; outlineEl.innerHTML = "";
+    pagesEl.replaceChildren(); thumbsEl.replaceChildren(); outlineEl.replaceChildren();
     pagesEl.classList.remove("sig-placing");
     sigReplaceId = null; hideSigMenu();
     pendingSig = null; clearHistory(); hideNotePopup();
     if (mainEl) mainEl.classList.remove("hand-mode", "hand-grabbing");
     // 还原全局状态栏（取消隐藏），隐藏 PDF 专用置底状态栏
     const st = $("status");
-    if (st) { st.style.display = ""; st.innerHTML = ""; st.classList.remove("status-error"); }
+    if (st) { st.style.display = ""; st.replaceChildren(); st.classList.remove("status-error"); }
     const sb = $("pdf-status-bar");
     if (sb) { sb.classList.add("hidden"); const l = $("pdf-sb-left"); if (l) l.textContent = ""; }
     // 退出 PDF 后无活动文档：复位主状态栏路径指示并禁用「打开位置」（与 EPUB 的 exitEpub 对称）
@@ -965,7 +973,7 @@ window.PDFApp = (function () {
         if (el) {
           const cv = el.querySelector("canvas.pdf-canvas");
           if (cv) { cv.width = 1; cv.height = 1; } // 主动释放 canvas 后备存储 / 显存
-          el.innerHTML = "";                       // 留空壳：observer 仍监听，滚回时自动重渲染
+          el.replaceChildren();                       // 留空壳：observer 仍监听，滚回时自动重渲染
         }
         renderedPages.delete(num);
       },
@@ -998,7 +1006,7 @@ window.PDFApp = (function () {
         pageEl.dataset.num = num;
         pagesEl.appendChild(pageEl);
       }
-      pageEl.innerHTML = "";
+      pageEl.replaceChildren();
 
       const canvas = document.createElement("canvas");
       canvas.className = "pdf-canvas";
@@ -1306,7 +1314,7 @@ window.PDFApp = (function () {
       outlineEl.innerHTML = '<div class="pdf-outline-empty">（文档无大纲）</div>';
       return;
     }
-    outlineEl.innerHTML = "";
+    outlineEl.replaceChildren();
     const ul = document.createElement("ul");
     ul.className = "pdf-outline-list";
     outlineEl.appendChild(ul);
@@ -1684,7 +1692,7 @@ window.PDFApp = (function () {
   /* 渲染合并文件列表（含上移 / 下移 / 移除） */
   function renderMergeList() {
     if (!mergeListEl) return;
-    mergeListEl.innerHTML = "";
+    mergeListEl.replaceChildren();
     const empty = !mergeFiles.length;
     if (mergeEmptyEl) mergeEmptyEl.classList.toggle("hidden", !empty);
     if (mergeOkBtn) mergeOkBtn.disabled = empty;
@@ -2160,7 +2168,7 @@ window.PDFApp = (function () {
     async function renderSavedSignatures() {
       if (!savedListEl) return;
       const list = await loadSavedSignatures();
-      savedListEl.innerHTML = "";
+      savedListEl.replaceChildren();
       if (!list.length) {
         const tip = document.createElement("div");
         tip.className = "sign-saved-item empty";

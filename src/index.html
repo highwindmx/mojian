@@ -23,7 +23,7 @@
         <span>设置</span>
       </button>
       <button type="button" id="tab-fav" class="header-btn" data-tip="打开收藏夹" aria-label="打开收藏夹">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-8-4.9-8-10.5A4.5 4.5 0 0 1 12 6a4.5 4.5 0 0 1 8 4.5C20 16.1 12 21 12 21z" fill="currentColor" stroke="none"/></svg>
         <span>收藏</span>
       </button>
       <select id="theme-select" class="header-select" title="切换主题">
@@ -89,11 +89,16 @@
       </div>
       <div class="md-outline-list" id="md-outline-list"></div>
     </div>
+    <!-- Markdown 渲染侧行号层：挂在 editor 外，避免被 turndown 序列化进正文 -->
+    <div class="editor-gutter" id="editor-gutter" aria-hidden="true"></div>
     <div class="editor" id="editor" contenteditable="true"
          data-placeholder="在此输入内容，或把本地文件拖进来…" spellcheck="true"></div>
     <div class="source-view-wrap" id="source-view-wrap">
+      <div class="line-gutter" id="line-gutter" aria-hidden="true"></div>
       <pre class="source-hl" id="source-hl" aria-hidden="true"><code></code></pre>
       <textarea class="source-view" id="source-view" spellcheck="false"></textarea>
+      <div class="col-select-overlay" id="col-select-overlay" aria-hidden="true"></div>
+      <button type="button" class="col-mode-btn" id="col-mode-btn" data-tip="列选模式：开启后直接拖动选择矩形块，Esc 退出">列选</button>
     </div>
   </div>
 
@@ -116,22 +121,22 @@
   </div>
 
   <!-- ============================ 链接对话框 ============================ -->
-  <div class="modal hidden" id="link-dialog">
+  <dialog id="link-dialog" aria-labelledby="link-dialog-title">
     <div class="modal-card">
-      <h3>插入 / 编辑链接</h3>
+      <h3 id="link-dialog-title">插入 / 编辑链接</h3>
       <label for="link-url">网址</label>
       <input type="text" id="link-url" placeholder="https://example.com" autocomplete="off">
       <div class="modal-actions">
         <button data-close>取消</button>
         <button class="primary" id="link-ok">确定</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ 图片对话框 ============================ -->
-  <div class="modal hidden" id="image-dialog">
+  <dialog id="image-dialog" aria-labelledby="image-dialog-title">
     <div class="modal-card">
-      <h3>插入图片</h3>
+      <h3 id="image-dialog-title">插入图片</h3>
       <label>选本地图片，自动嵌入</label>
       <button type="button" class="file-pick" id="image-pick">选择本地图片…</button>
       <label for="image-url">或填图片网址</label>
@@ -140,13 +145,13 @@
         <button data-close>取消</button>
         <button class="primary" id="image-ok">确定</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ 视频对话框 ============================ -->
-  <div class="modal hidden" id="video-dialog">
+  <dialog id="video-dialog" aria-labelledby="video-dialog-title">
     <div class="modal-card">
-      <h3>插入视频</h3>
+      <h3 id="video-dialog-title">插入视频</h3>
       <label>选本地视频，自动嵌入</label>
       <button type="button" class="file-pick" id="video-pick">选择本地视频…</button>
       <label for="video-url">或填视频网址</label>
@@ -155,52 +160,52 @@
         <button data-close>取消</button>
         <button class="primary" id="video-ok">确定</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ 新建文档对话框 ============================ -->
-  <div class="modal hidden" id="new-dialog">
+  <dialog id="new-dialog" aria-labelledby="new-dialog-title">
     <div class="modal-card">
-      <h3>新建文档</h3>
+      <h3 id="new-dialog-title">新建文档</h3>
       <p class="modal-desc">请选择要创建的文档类型：</p>
       <div class="modal-actions">
         <button data-close>取消</button>
-        <button id="new-md">Markdown (.md)</button>
-        <button class="primary" id="new-html">HTML (.html)</button>
+        <button id="new-html">HTML (.html)</button>
+        <button class="primary" id="new-md">Markdown (.md)</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ 关窗确认弹窗 ============================ -->
-  <div class="modal hidden" id="close-dialog">
+  <dialog id="close-dialog" aria-labelledby="close-dialog-title">
     <div class="modal-card">
-      <h3>未保存的更改</h3>
+      <h3 id="close-dialog-title">未保存的更改</h3>
       <p class="modal-desc" id="close-desc">文档有修改尚未保存。选择「不保存」会在临时目录留一份副本。</p>
       <div class="modal-actions">
         <button id="close-cancel">取消</button>
         <button id="close-discard">不保存</button>
         <button class="primary" id="close-save">全部保存</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ 关闭标签确认弹窗 ============================ -->
-  <div class="modal hidden" id="tab-close-dialog">
+  <dialog id="tab-close-dialog" aria-labelledby="tab-close-dialog-title">
     <div class="modal-card">
-      <h3>未保存的更改</h3>
+      <h3 id="tab-close-dialog-title">未保存的更改</h3>
       <p class="modal-desc" id="tab-close-desc">这个文件的修改还没保存。</p>
       <div class="modal-actions">
         <button id="tab-close-cancel">取消</button>
         <button id="tab-close-discard">不保存</button>
         <button class="primary" id="tab-close-save">保存</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ 另存为：编码 / BOM 选择 ============================ -->
-  <div class="modal hidden" id="saveas-encoding-dialog">
+  <dialog id="saveas-encoding-dialog" aria-labelledby="saveas-encoding-dialog-title">
     <div class="modal-card">
-      <h3>另存为编码</h3>
+      <h3 id="saveas-encoding-dialog-title">另存为编码</h3>
       <p class="modal-desc">按当前内容写一份新文件，原文件不变。</p>
       <label for="saveas-encoding">编码</label>
       <select id="saveas-encoding" class="modal-select" title="另存为使用的编码">
@@ -216,19 +221,20 @@
         <button id="saveas-enc-cancel">取消</button>
         <button class="primary" id="saveas-enc-confirm">下一步：选路径</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ 工具栏自定义弹窗 ============================ -->
-  <div class="modal hidden" id="toolbar-settings">
+  <dialog id="toolbar-settings" aria-labelledby="toolbar-settings-title">
     <div class="modal-card">
-      <h3>设置</h3>
+      <h3 id="toolbar-settings-title">设置</h3>
       <button type="button" class="modal-close" data-close aria-label="关闭">×</button>
       <div class="tb-tabs" id="tb-tabs">
         <button type="button" class="tb-tab active" data-tab="toolbar">工具栏</button>
         <button type="button" class="tb-tab" data-tab="assoc">文件关联</button>
         <button type="button" class="tb-tab" data-tab="other">其他</button>
       </div>
+      <div class="tb-scroll-body">
       <div class="tb-tab-panel" id="tb-panel-toolbar">
         <div class="tb-word" id="tb-word">
           <div class="tb-word-col">
@@ -277,7 +283,8 @@
           <p class="modal-desc">开启后，关闭确认框选「不保存」会在系统临时目录留一份可找回的副本；关闭后则直接丢弃、不生成副本。PDF / EPUB 不产生文本副本。</p>
         </div>
       </div>
-    </div>
+      </div>
+    </dialog>
   </div>
 
   <!-- 隐藏取色器：点击文字/背景颜色按钮时由脚本调用其 .click() 弹出系统取色面板（已移出工具栏，避免被动态渲染清空） -->
@@ -363,22 +370,22 @@
   </div>
 
   <!-- ============================ 备注输入弹窗 ============================ -->
-  <div class="modal hidden" id="pdf-note-dialog">
+  <dialog id="pdf-note-dialog" aria-labelledby="pdf-note-dialog-title">
     <div class="modal-card">
-      <h3>添加备注</h3>
+      <h3 id="pdf-note-dialog-title">添加备注</h3>
       <label for="pdf-note-text">写条备注，会存进 PDF</label>
       <textarea id="pdf-note-text" rows="4" placeholder="输入备注…" style="width:100%;resize:vertical;"></textarea>
       <div class="modal-actions">
         <button data-close>取消</button>
         <button class="primary" id="pdf-note-ok">添加</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ 拆分 PDF 弹窗 ============================ -->
-  <div class="modal hidden" id="pdf-split-dialog">
+  <dialog id="pdf-split-dialog" aria-labelledby="pdf-split-dialog-title">
     <div class="modal-card">
-      <h3>拆分 PDF</h3>
+      <h3 id="pdf-split-dialog-title">拆分 PDF</h3>
       <p class="modal-desc">把当前 PDF 拆开：</p>
       <label><input type="radio" name="pdf-split-mode" value="each" checked> 每页拆成单独文件</label>
       <label><input type="radio" name="pdf-split-mode" value="range"> 按页码区间拆分</label>
@@ -388,13 +395,13 @@
         <button data-close>取消</button>
         <button class="primary" id="pdf-split-ok">开始拆分</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ 合并 PDF 弹窗 ============================ -->
-  <div class="modal hidden" id="pdf-merge-dialog">
+  <dialog id="pdf-merge-dialog" aria-labelledby="pdf-merge-dialog-title">
     <div class="modal-card">
-      <h3>合并 PDF</h3>
+      <h3 id="pdf-merge-dialog-title">合并 PDF</h3>
       <p class="modal-desc">添加要合并的 PDF，列表顺序即合并顺序。</p>
       <ul class="merge-file-list" id="pdf-merge-list"></ul>
       <p class="merge-empty" id="pdf-merge-empty">尚未添加文件，点「＋ 添加文件」开始。</p>
@@ -403,13 +410,13 @@
         <button class="primary" id="pdf-merge-ok" disabled>开始合并</button>
         <button data-close>取消</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ 旋转 PDF 弹窗 ============================ -->
-  <div class="modal hidden" id="pdf-rotate-dialog">
+  <dialog id="pdf-rotate-dialog" aria-labelledby="pdf-rotate-dialog-title">
     <div class="modal-card">
-      <h3>旋转页面</h3>
+      <h3 id="pdf-rotate-dialog-title">旋转页面</h3>
       <p class="modal-desc">选页码（留空=全部）与方向。</p>
       <label for="pdf-rotate-range">页码范围（如 1-3,5,7-9）</label>
       <input type="text" id="pdf-rotate-range" placeholder="留空 = 全部页面" autocomplete="off" style="width:100%;">
@@ -421,25 +428,25 @@
         <button data-close>取消</button>
         <button class="primary" id="pdf-rotate-ok">旋转</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ 表情选择弹窗（HTML / Markdown 工具栏） ============================ -->
-  <div class="modal hidden" id="emoji-dialog">
+  <dialog id="emoji-dialog" aria-labelledby="emoji-dialog-title">
     <div class="modal-card emoji-card">
-      <h3>插入表情</h3>
+      <h3 id="emoji-dialog-title">插入表情</h3>
       <input type="text" id="emoji-search" placeholder="搜索表情…" autocomplete="off">
       <div class="emoji-grid" id="emoji-grid"></div>
       <div class="modal-actions">
         <button data-close>关闭</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ Markdown 导出为图片弹窗 ============================ -->
-  <div class="modal hidden" id="md-export-img-dialog">
+  <dialog id="md-export-img-dialog" aria-labelledby="md-export-img-dialog-title">
     <div class="modal-card">
-      <h3>导出为图片</h3>
+      <h3 id="md-export-img-dialog-title">导出为图片</h3>
       <p class="modal-desc">把当前文档的渲染结果，导出成一张长图（PNG 或 JPEG）。</p>
       <div class="md-img-preview" id="md-img-preview"></div>
       <label for="md-img-format">格式</label>
@@ -454,13 +461,13 @@
         <button data-close>取消</button>
         <button class="primary" id="md-export-img-ok">导出</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ PDF 导出图片弹窗 ============================ -->
-  <div class="modal hidden" id="pdf-export-img-dialog">
+  <dialog id="pdf-export-img-dialog" aria-labelledby="pdf-export-img-dialog-title">
     <div class="modal-card">
-      <h3>导出为图片</h3>
+      <h3 id="pdf-export-img-dialog-title">导出为图片</h3>
       <label for="pdf-img-format">格式</label>
       <select id="pdf-img-format">
         <option value="png">PNG（无损）</option>
@@ -479,13 +486,13 @@
         <button data-close>取消</button>
         <button class="primary" id="pdf-export-img-ok">导出</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ PDF 转 Word 弹窗 ============================ -->
-  <div class="modal hidden" id="pdf-export-word-dialog">
+  <dialog id="pdf-export-word-dialog" aria-labelledby="pdf-export-word-dialog-title">
     <div class="modal-card">
-      <h3>转为 Word（文本版）</h3>
+      <h3 id="pdf-export-word-dialog-title">转为 Word（文本版）</h3>
       <p class="modal-desc">导出成 Word；图片、表格处标 [图片][表格] 占位。</p>
       <label for="pdf-word-range">页码区间（留空=全部，如 1-3,5）</label>
       <input type="text" id="pdf-word-range" placeholder="1-3,5" autocomplete="off">
@@ -494,13 +501,13 @@
         <button data-close>取消</button>
         <button class="primary" id="pdf-export-word-ok">转换</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ 文字水印弹窗 ============================ -->
-  <div class="modal hidden" id="pdf-watermark-dialog">
+  <dialog id="pdf-watermark-dialog" aria-labelledby="pdf-watermark-dialog-title">
     <div class="modal-card">
-      <h3>文字水印</h3>
+      <h3 id="pdf-watermark-dialog-title">文字水印</h3>
       <label for="pdf-wm-text">水印文字</label>
       <input type="text" id="pdf-wm-text" value="机密" placeholder="如水印文字" autocomplete="off">
       <label for="pdf-wm-size">字号</label>
@@ -515,13 +522,13 @@
         <button data-close>取消</button>
         <button class="primary" id="pdf-wm-ok">应用</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ 签章弹窗 ============================ -->
-  <div class="modal hidden" id="pdf-signature-dialog">
+  <dialog id="pdf-signature-dialog" aria-labelledby="pdf-signature-dialog-title">
     <div class="modal-card">
-      <h3>插入签章</h3>
+      <h3 id="pdf-signature-dialog-title">插入签章</h3>
       <p class="modal-desc">方式一：加载一张 PNG 印章 / 签名图；方式二：在下方手绘。确认后点击 PDF 页面放置。</p>
       <button type="button" id="pdf-sign-load">选择 PNG / JPEG 图片…</button>
       <input type="file" id="pdf-sign-file" accept="image/png,image/jpeg" style="display:none">
@@ -551,7 +558,7 @@
         <button data-close>取消</button>
         <button class="primary" id="pdf-sign-ok">用于放置</button>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- ============================ Markdown 幻灯片演示 overlay（默认隐藏） ============================ -->
@@ -588,6 +595,9 @@
   <script src="pdf.js"></script>
   <!-- 幻灯片演示引擎（reveal.js，UMD 全局 Reveal；仅 presentSlides 时用到） -->
   <script src="vendor/reveal/reveal.js"></script>
+  <!-- CodeMirror 6 源码栏内核（离线 bundle）+ 无感适配器；localStorage.mojianNoCm6=1 可回退原生 textarea -->
+  <script src="vendor/cm6.min.js"></script>
+  <script src="cm6-adapter.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
