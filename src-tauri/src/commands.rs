@@ -599,6 +599,45 @@ pub fn list_supported_files(dir: String) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// 工作目录侧栏的一项：目录在前、文件在后，组内自然排序。
+#[derive(Serialize)]
+pub struct DirEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+/// 只读列举「一层」目录，供工作目录侧栏显示当前文件所在目录。
+/// 只列目录 + 明确受支持的文件，避免一次塞进上千杂项；上限 500 条兜底。
+/// 目录不存在 / 无权限时返回 Err，由前端提示，不崩溃。
+#[tauri::command]
+pub fn list_directory(dir: String) -> Result<Vec<DirEntry>, String> {
+    let dir_path = std::path::Path::new(&dir);
+    let entries = fs::read_dir(dir_path)
+        .map_err(|e| format!("读取目录失败：{}", e))?;
+    let mut out: Vec<DirEntry> = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let name = match p.file_name().and_then(|x| x.to_str()) {
+            Some(n) => n.to_string(),
+            None => continue,
+        };
+        let is_dir = p.is_dir();
+        if !is_dir && !crate::file_kind::is_listed(&p.display().to_string()) {
+            continue;
+        }
+        out.push(DirEntry { name, path: p.display().to_string(), is_dir });
+        if out.len() >= 500 { break; }
+    }
+    out.sort_by(|a, b| {
+        if a.is_dir != b.is_dir {
+            return if a.is_dir { Ordering::Less } else { Ordering::Greater };
+        }
+        natural_cmp(&a.name, &b.name)
+    });
+    Ok(out)
+}
+
 /// 自然排序比较：数字段按数值比较（file2 < file10），其余按字符比较。
 fn natural_cmp(a: &str, b: &str) -> Ordering {
     let mut ia = a.chars().peekable();

@@ -40,13 +40,62 @@ const FILES = {
     content: "<!DOCTYPE html><html><head><meta charset=\"UTF-8\"><title>丙</title><style>p{color:#123456}</style></head><body><p>丙段落</p></body></html>",
     encoding: "utf-8", bom: "", line_ending: "lf", read_only: false,
   },
+  // JSONC：带行注释 / 块注释 / 尾逗号，验证容错解析且原文不被冲掉
+  "D:/文档/注释.json": {
+    path: "D:/文档/注释.json", kind: "json",
+    content: "{\n  // 业务配置\n  \"name\": \"测试甲\",\n  /* 端口 */\n  \"port\": 8080,\n  \"items\": [\n    { \"id\": 1, \"title\": \"甲\" }, // 行内注释\n    { \"id\": 2, \"title\": \"乙\" },\n  ],\n}\n",
+    encoding: "utf-8", bom: "", line_ending: "lf", read_only: false,
+  },
+  // 代码高亮：fenced code 两侧（marked/hljs 渲染侧 + CM6 源码侧）
+  "D:/文档/代码.md": {
+    path: "D:/文档/代码.md", kind: "markdown",
+    content: "# 代码高亮测试\n\n```js\nconst x = 42;\nfunction greet(n) { return \"hi \" + n; }\n```\n\n```python\ndef foo(x):\n    return x + 1\n```\n\n普通段落。\n",
+    encoding: "utf-8", bom: "", line_ending: "lf", read_only: false,
+  },
   // 未保存副本：启动时按 manifest 自动恢复到「甲.md」标签
   "D:/Temp/mojian/unsaved/甲-123456.md": {
     path: "D:/Temp/mojian/unsaved/甲-123456.md", kind: "markdown",
     content: "# 甲文档\n\n这是上次未保存的恢复内容。\n",
     encoding: "utf-8", bom: "", line_ending: "lf", read_only: false,
   },
+  // 对比功能：一对纯文本（行差固定可断言）+ 一对 Markdown（走 turndown 归一）
+  "D:/文档/旧甲.txt": {
+    path: "D:/文档/旧甲.txt", kind: "text",
+    content: "第一行相同\n第二行旧\n第三行相同\n只在旧版\n",
+    encoding: "utf-8", bom: "", line_ending: "lf", read_only: false,
+  },
+  "D:/文档/新甲.txt": {
+    path: "D:/文档/新甲.txt", kind: "text",
+    content: "第一行相同\n第二行新\n第三行相同\n",
+    encoding: "utf-8", bom: "", line_ending: "lf", read_only: false,
+  },
+  "D:/文档/旧版.md": {
+    path: "D:/文档/旧版.md", kind: "markdown",
+    content: "# 报告\n\n第一段保持不变。\n\n第二段旧内容。\n",
+    encoding: "utf-8", bom: "", line_ending: "lf", read_only: false,
+  },
+  "D:/文档/新版.md": {
+    path: "D:/文档/新版.md", kind: "markdown",
+    content: "# 报告\n\n第一段保持不变。\n\n第二段新内容。\n\n新增一段。\n",
+    encoding: "utf-8", bom: "", line_ending: "lf", read_only: false,
+  },
 };
+// 真实 README：复现「打开仓库 README.md 后分栏/原文按钮点不动」
+const README_PATH = "D:/Share/Scripts/Explore/mojian/README.md";
+FILES[README_PATH] = {
+  path: README_PATH, kind: "markdown",
+  content: fs.readFileSync(path.join(root, "README.md"), "utf8"),
+  encoding: "utf-8", bom: "", line_ending: "lf", read_only: false,
+};
+
+// 真实「记事.txt」：复现缩进被 Markdown 误判成代码块染红
+const NOTE_PATH = "D:/OneDrive - Inxmed/Office/记事.txt";
+FILES[NOTE_PATH] = {
+  path: NOTE_PATH, kind: "text",
+  content: fs.readFileSync(NOTE_PATH, "utf8"),
+  encoding: "utf-8", bom: "", line_ending: "lf", read_only: false,
+};
+
 // 显式列出：unsaved 副本只供 backuprestore 场景按 manifest 恢复，不参与默认会话恢复
 const OPEN_TABS = ["D:/文档/甲.md", "D:/文档/乙.txt", "D:/文档/丙.html"];
 
@@ -88,7 +137,14 @@ function buildPage(mode) {
   html = html.replace(/<head>/i, '<head>\n<base href="/src/">' +
     (mode === "cm6off" ? '<script>try{localStorage.setItem("mojianNoCm6","1")}catch(e){}</script>' : ''));
   const paths = mode === "single" ? [OPEN_TABS[0]]
-    : (mode === "pdf" ? [OPEN_TABS[0], "D:/文档/丁.pdf"] : OPEN_TABS);
+    : mode === "readmeprobe" ? [README_PATH]
+    : mode === "notecolor" ? [NOTE_PATH]
+    : mode === "pdf" ? [OPEN_TABS[0], "D:/文档/丁.pdf"]
+    : mode === "jsonc" ? ["D:/文档/注释.json"]
+    : mode === "mdsavejson" ? [OPEN_TABS[0]]
+    : mode === "codehl" ? ["D:/文档/代码.md"]
+    : mode === "compare" ? ["D:/文档/旧甲.txt", "D:/文档/新甲.txt", "D:/文档/旧版.md", "D:/文档/新版.md"]
+    : OPEN_TABS;
 
   const inject = `
 <script>
@@ -96,6 +152,8 @@ function buildPage(mode) {
   window.__PAGE_ERRORS__ = [];
   window.addEventListener("error", function (e) {
     window.__PAGE_ERRORS__.push(String(e.message));
+    window.__PAGE_ERROR_STACKS__ = window.__PAGE_ERROR_STACKS__ || [];
+    window.__PAGE_ERROR_STACKS__.push(String((e.error && e.error.stack) || e.message));
     document.documentElement.setAttribute("data-err", String(e.message));
   });
   window.addEventListener("unhandledrejection", function (e) {
@@ -107,6 +165,7 @@ function buildPage(mode) {
     ? { openTabs: paths, unsavedBackups: [{ originalPath: "D:/文档/甲.md", backupPath: "D:/Temp/mojian/unsaved/甲-123456.md", time: 1, encoding: "utf-8" }] }
     : { openTabs: paths }))};
   window.MODE = ${JSON.stringify(mode)};
+  window.__README_TEXT__ = FILES[${JSON.stringify(README_PATH)}].content;
   window.__SAVES__ = [];
   window.__BACKUPS__ = [];
   window.__CONFIGS__ = [];
@@ -152,6 +211,23 @@ function buildPage(mode) {
           return Promise.resolve("C:/Temp/mojian/unsaved/backup.txt");
         }
         if (cmd === "list_supported_files") return Promise.resolve([]);
+        if (cmd === "list_directory") {
+          window.__LISTED_DIRS__ = window.__LISTED_DIRS__ || [];
+          window.__LISTED_DIRS__.push(args.dir);
+          // 固定返回一份 D:/文档 的列举，验证侧栏渲染 / 双击打开 / 双击目录下钻
+          if (args.dir === "D:/文档") {
+            return Promise.resolve([
+              { name: "子目录", path: "D:/文档/子目录", is_dir: true },
+              { name: "甲.md", path: "D:/文档/甲.md", is_dir: false },
+              { name: "乙.txt", path: "D:/文档/乙.txt", is_dir: false },
+              { name: "丙.html", path: "D:/文档/丙.html", is_dir: false },
+              { name: "丁.pdf", path: "D:/文档/丁.pdf", is_dir: false }
+            ]);
+          }
+          return Promise.resolve([
+            { name: " deeper.md", path: args.dir + "/deeper.md", is_dir: false }
+          ]);
+        }
         if (cmd === "get_file_association_state") return Promise.resolve({});
         if (cmd === "load_signatures") return Promise.resolve("[]");
         if (cmd === "get_app_version") return Promise.resolve("1.0.8");
@@ -171,6 +247,7 @@ function buildPage(mode) {
         if (window.MODE === "saveasenc") {
           return Promise.resolve(window.__SAVE_DIALOGS__ === 1 ? "D:/文档/转码目标.txt" : "D:/文档/默认另存.txt");
         }
+        if (window.MODE === "mdsavejson") return Promise.resolve("D:/文档/草稿.json");
         return Promise.resolve(null);
       },
       message: function () { return Promise.resolve(null); },
@@ -197,6 +274,7 @@ ${mode === "pdf" ? PDF_STUB : ""}
 <script src="vendor/reveal/reveal.js"></script>
 <script src="vendor/cm6.min.js"></script>
 <script src="cm6-adapter.js"></script>
+<script src="diff.js"></script>
 <script src="app.js"></script>
 <script>
 (function () {
@@ -254,6 +332,120 @@ ${mode === "pdf" ? PDF_STUB : ""}
     R.errors = [];
     snap("initial", { backups: window.__BACKUPS__.length });
 
+    if (MODE === "readmeprobe") {
+      var P = { checks: {}, detail: {} };
+      await wait(500);
+      var sb = document.querySelector('#toolbar [data-action="source"]');
+      var pb = document.querySelector('#toolbar [data-action="split"]');
+      P.detail.buttons = { source: !!sb, split: !!pb };
+      P.detail.editorHead = $("editor").innerHTML.slice(0, 120);
+      P.detail.errorsBefore = (window.__PAGE_ERRORS__ || []).slice();
+      P.detail.stacksBefore = (window.__PAGE_ERROR_STACKS__ || []).slice();
+      // 二分定位：逐行喂给 CM6，找出触发 parser 异常的原文行
+      var srcText = $("source-view").value || "";
+      var lines = (window.__README_TEXT__ || "").split("\\n");
+      P.detail.lineCount = lines.length;
+      function trySet(text) {
+        try { $("source-view").value = text; return null; }
+        catch (e) { return String(e && e.message || e); }
+      }
+      P.detail.badLines = [];
+      for (var li = 0; li < lines.length; li++) {
+        var er = trySet(lines[li]);
+        if (er) P.detail.badLines.push({ line: li + 1, text: lines[li].slice(0, 120), err: er });
+        trySet("");
+      }
+      P.detail.srcTextLen = srcText.length;
+      if (sb) sb.click();
+      await wait(350);
+      P.detail.afterSourceClick = {
+        sourceClass: $("editor-wrap").classList.contains("source"),
+        sourceValueLen: $("source-view").value.length,
+        errors: (window.__PAGE_ERRORS__ || []).slice(),
+        stacks: (window.__PAGE_ERROR_STACKS__ || []).slice()
+      };
+      if (sb) sb.click();
+      await wait(300);
+      if (pb) pb.click();
+      await wait(400);
+      P.detail.afterSplitClick = {
+        splitClass: $("editor-wrap").classList.contains("split"),
+        sourceValueLen: $("source-view").value.length,
+        errors: (window.__PAGE_ERRORS__ || []).slice(),
+        stacks: (window.__PAGE_ERROR_STACKS__ || []).slice()
+      };
+      P.checks.buttonsExist = !!sb && !!pb;
+      P.checks.noErrors = (window.__PAGE_ERRORS__ || []).length === 0;
+      P.checks.sourceWorked = P.detail.afterSourceClick.sourceClass;
+      P.checks.splitWorked = P.detail.afterSplitClick.splitClass;
+      document.documentElement.setAttribute("data-diag", JSON.stringify(P));
+      return;
+    }
+
+    if (MODE === "textwidth") {
+      var W = { checks: {}, detail: {} };
+      await wait(500);
+      var ew = $("editor-wrap"), sw = $("source-view-wrap"), ed = $("editor");
+      function widths() {
+        return {
+          editorMaxWidth: getComputedStyle(ed).maxWidth,
+          editorWidth: Math.round(ed.getBoundingClientRect().width),
+          sourceMaxWidth: getComputedStyle(sw).maxWidth,
+          sourceWidth: Math.round(sw.getBoundingClientRect().width),
+          canvasWidth: Math.round(ew.getBoundingClientRect().width)
+        };
+      }
+      W.detail.md = widths();
+      clickTab(1); await wait(450);   // 乙.txt
+      W.detail.text = widths();
+      clickTab(0); await wait(400);   // 回 Markdown
+      W.detail.mdBack = widths();
+      // 两种模式互斥：渲染态量 .editor，源码/文本态量 .source-view-wrap，隐藏的那个宽度为 0
+      function full(w) { return w.editorMaxWidth === "none" && w.sourceMaxWidth === "none"
+        && w.canvasWidth > 1000 && (w.editorWidth > 1000 || w.sourceWidth > 1000); }
+      W.checks.mdFullWidth = full(W.detail.md);
+      W.checks.textFullWidth = full(W.detail.text) && W.detail.text.sourceWidth > 1000;
+      W.checks.backToMdFullWidth = full(W.detail.mdBack);
+      W.checks.noJsErrors = (window.__PAGE_ERRORS__ || []).length === 0;
+      document.documentElement.setAttribute("data-diag", JSON.stringify(W));
+      return;
+    }
+
+    if (MODE === "notecolor") {
+      var N = { checks: {}, detail: {} };
+      await wait(700);
+      var ncm = window.__CM6_VIEW__;
+      N.detail.cm6 = !!ncm;
+      function lineColors(text) {
+        var ls = Array.prototype.slice.call(ncm.contentDOM.querySelectorAll(".cm-line"));
+        var el = ls.filter(function (l) { return (l.textContent || "").indexOf(text) >= 0; })[0];
+        if (!el) return null;
+        return Array.prototype.map.call(el.querySelectorAll("span"), function (s) {
+          return getComputedStyle(s).color;
+        });
+      }
+      var RED = "rgb(185, 28, 28)";
+      N.detail.plain33 = lineColors("铂耐药卵巢癌");
+      N.detail.plain34 = lineColors("基线转移与基线疗评记录");
+      function noRed(list) { return !!list && list.every(function (c) { return c !== RED; }); }
+      N.checks.plainNoRed = noRed(N.detail.plain33) && noRed(N.detail.plain34);
+      // 对照：强制切回 Markdown 解析，同一段缩进应重新变红（证明根因是语言误判）
+      if (ncm && window.CM6) {
+        ncm.dispatch({ effects: window.CM6.langCompartment.reconfigure(window.CM6.markdownLanguage) });
+        await wait(300);
+        N.detail.markdown33 = lineColors("铂耐药卵巢癌");
+        N.checks.markdownWouldTurnRed = !!N.detail.markdown33
+          && N.detail.markdown33.some(function (c) { return c === RED; });
+        document.dispatchEvent(new CustomEvent("mojian:filekind", { detail: { kind: "text" } }));
+        await wait(300);
+        N.detail.restored33 = lineColors("铂耐药卵巢癌");
+        N.checks.restoredNoRed = noRed(N.detail.restored33);
+      }
+      N.checks.noJsErrors = (window.__PAGE_ERRORS__ || []).length === 0;
+      document.documentElement.setAttribute("data-diag", JSON.stringify(N));
+      return;
+    }
+
     if (MODE === "single") {
       // 对照组：只恢复 1 个 Markdown，确认单文件行为没有被多标签改造破坏
       R.assert = {
@@ -273,6 +465,17 @@ ${mode === "pdf" ? PDF_STUB : ""}
         .map(function (b) { return b.dataset.tab; });
       $("toolbar-settings-btn").click(); await wait(200);
       R.settingsOpen = modalOpen($("toolbar-settings"));
+      // 滚动链隔离：外壳不滚、内容滚，内容滚到底不带动 page/body
+      var sCard = $("toolbar-settings").querySelector(".modal-card");
+      var sBody = $("toolbar-settings").querySelector(".tb-scroll-body");
+      S.cardNoScroll = getComputedStyle(sCard).overflowY === "hidden";
+      S.bodyOverscroll = getComputedStyle(sBody).overscrollBehaviorY === "contain";
+      document.scrollingElement.scrollTop = 0;
+      sBody.scrollTop = sBody.scrollHeight;
+      await wait(80);
+      S.pageStaysTop = document.scrollingElement.scrollTop === 0;
+      S.cardOverflowY = getComputedStyle(sCard).overflowY;
+      S.bodyOverscrollY = getComputedStyle(sBody).overscrollBehaviorY;
       document.querySelector('#tb-tabs .tb-tab[data-tab="other"]').click(); await wait(150);
       S.otherShown = !$("tb-panel-other").classList.contains("hidden");
       S.backupDefault = $("backup-on-close").checked;
@@ -321,6 +524,7 @@ ${mode === "pdf" ? PDF_STUB : ""}
         hintRemoved: S.hintGone === true,
         otherTabAdded: S.tabs.length === 3 && S.tabs.indexOf("other") >= 0,
         settingsOpened: R.settingsOpen === true,
+        modalScrollIsolated: S.cardNoScroll === true && S.bodyOverscroll === true && S.pageStaysTop === true,
         otherPanelShown: S.otherShown === true,
         backupDefaultOn: S.backupDefault === true,
         buttonsSimplified: S.discardText === "不保存" && S.saveText === "保存",
@@ -761,6 +965,13 @@ ${mode === "pdf" ? PDF_STUB : ""}
       M.detail.renderChrome = { radius: edCS.borderRadius, border: edCS.borderTopWidth, shadow: edCS.boxShadow };
       M.checks.renderNoCardChrome = edCS.borderRadius === "0px" && edCS.borderTopWidth === "0px"
         && edCS.boxShadow === "none";
+      // 画布占满：白底挂在 .editor-wrap（铺满可视区含 padding），.editor 背景透明、正文列同样铺满
+      var wrapCS = getComputedStyle($("editor-wrap"));
+      M.detail.canvasFill = { wrapBg: wrapCS.backgroundColor, editorBg: edCS.backgroundColor,
+        editorMaxWidth: edCS.maxWidth, editorWidth: Math.round(edRect.width) };
+      M.checks.canvasFilled = wrapCS.backgroundColor === "rgb(255, 255, 255)"
+        && (edCS.backgroundColor === "rgba(0, 0, 0, 0)" || edCS.backgroundColor === "transparent")
+        && edCS.maxWidth === "none" && edRect.width > 1000;
 
       // 分栏切换：行号层是 .editor-wrap 的 absolute 子项，切换布局后必须重算 left。
       // 测两种错位：进分栏沿用单栏 left → 落进白画布；出分栏沿用分栏 left → 贴主窗口左侧。
@@ -1131,6 +1342,260 @@ ${mode === "pdf" ? PDF_STUB : ""}
         && gl2.every(function (n, i) { return Math.abs(n.getBoundingClientRect().height - cm2[i].getBoundingClientRect().height) <= 2; });
       sv.style.width = "";
       document.documentElement.setAttribute("data-diag", JSON.stringify(A));
+      return;
+    }
+
+    // JSONC：带注释的 JSON 不报错、原文保留、表格禁止改值（防整篇重排冲掉注释）
+    // 工作目录侧栏：默认折叠、按钮展开、渲染、双击文件开新标签、双击目录下钻、让位收回
+    if (MODE === "workdir") {
+      var W = { checks: {}, detail: {} };
+      await wait(700);
+      var wsb = $("workdir-sidebar"), wtb = $("workdir-toggle");
+      W.checks.defaultCollapsed = wsb.classList.contains("hidden")
+        && !document.body.classList.contains("workdir-open");
+      W.checks.btnEnabled = !wtb.disabled;
+      wtb.click(); await wait(350);
+      W.checks.expanded = !wsb.classList.contains("hidden")
+        && document.body.classList.contains("workdir-open");
+      W.checks.listedDir = (window.__LISTED_DIRS__ || []).indexOf("D:/文档") >= 0;
+      var items = Array.prototype.slice.call(wsb.querySelectorAll(".workdir-item"));
+      W.detail.items = items.map(function (b) { return b.dataset.name || b.textContent.trim(); });
+      W.checks.rendered = items.length === 5;   // 子目录 + 甲.md + 乙.txt + 丙.html + 丁.pdf
+      W.checks.dirFirst = items[0] && items[0].dataset.isDir === "1";
+      W.checks.pathShown = String($("workdir-path").textContent).indexOf("D:/文档") >= 0;
+      // 主容器让位：展开后 editor-wrap 有 margin-right，收起后归零
+      var ew = $("editor-wrap");
+      W.detail.openMargin = getComputedStyle(ew).marginRight;
+      W.checks.mainYielded = parseFloat(W.detail.openMargin) >= 160;
+      // 侧栏让位改变画布几何后，渲染侧行号仍贴画布左缘、不越界（联动 paintEditorGutter）
+      var wg = $("editor-gutter"), nums = wg.querySelectorAll(".editor-gutter-line");
+      W.detail.gutterVsEditor = nums.length ? {
+        numRight: Math.round(Math.max.apply(null, Array.prototype.map.call(nums, function (n) {
+          return n.getBoundingClientRect().right;
+        }))),
+        edLeft: Math.round($("editor").getBoundingClientRect().left)
+      } : null;
+      W.checks.gutterStillAligned = !nums.length || (W.detail.gutterVsEditor.numRight
+        > W.detail.gutterVsEditor.edLeft - 1 && W.detail.gutterVsEditor.numRight <= W.detail.gutterVsEditor.edLeft + 40);
+      // 双击一个未打开的文件（丁.pdf）→ 新标签用 PDF stub 打开
+      var tabsBefore = tabEls().length;
+      var pdfItem = items.filter(function (b) { return /丁\.pdf/.test(b.textContent); })[0];
+      if (pdfItem) { pdfItem.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); await wait(450); }
+      W.detail.tabDelta = tabEls().length - tabsBefore;
+      W.detail.newTabTitles = tabEls().map(function (el) { return (el.querySelector(".tab-label") || {}).textContent; });
+      W.checks.dblclickOpensTab = W.detail.tabDelta === 1
+        && W.detail.newTabTitles.some(function (t) { return /丁\.pdf/.test(t || ""); });
+      // 单击目录 → 进入子目录（用户反馈：点文件夹没反应，原实现只绑了 dblclick）
+      var dirItem = Array.prototype.slice.call(wsb.querySelectorAll(".workdir-item"))
+        .filter(function (b) { return /子目录/.test(b.textContent); })[0];
+      if (dirItem) { dirItem.click(); await wait(350); }
+      W.detail.drilled = (window.__LISTED_DIRS__ || []).indexOf("D:/文档/子目录") >= 0;
+      W.checks.clickDrills = W.detail.drilled === true;
+      // 向上一级 → 必须回到 D:/文档（旧实现把当前目录自己算成父目录，点了原地不动）
+      $("workdir-up").click(); await wait(350);
+      W.detail.listedDirs = (window.__LISTED_DIRS__ || []).slice(-3);
+      W.checks.upGoesParent = (window.__LISTED_DIRS__ || []).slice(-1)[0] === "D:/文档"
+        && String($("workdir-path").textContent).indexOf("D:/文档") >= 0;
+      // 关闭按钮 → 收起 + 让位归零
+      $("workdir-close").click(); await wait(200);
+      W.detail.closedMargin = getComputedStyle(ew).marginRight;
+      W.checks.collapsedAgain = wsb.classList.contains("hidden")
+        && !document.body.classList.contains("workdir-open")
+        && parseFloat(W.detail.closedMargin || "0") === 0;
+      document.documentElement.setAttribute("data-diag", JSON.stringify(W));
+      // 仅截图用：?mode=workdir&shot=1 时重新展开侧栏，方便核对视觉（断言已写完，不影响结果）
+      if (/[?&]shot=1/.test(location.search)) {
+        clickTab(0); await wait(400);
+        var stb = $("workdir-toggle"); if (stb && !stb.disabled) stb.click();
+        await wait(300);
+      }
+      return;
+    }
+
+    // 比较两个文档：工具栏入口 + 并排差分 + 跳转 + 切换对象
+    if (MODE === "compare") {
+      var C = { checks: {}, detail: {} };
+      await wait(700);
+      var cmpBtn = document.querySelector('#toolbar [data-action="compare"]');
+      C.checks.btnExists = !!cmpBtn;
+      if (cmpBtn) { cmpBtn.click(); await wait(500); }
+      var dlg = $("compare-dialog"), cbody = $("compare-body");
+      C.checks.dialogOpen = modalOpen(dlg);
+      function pickOpt(sel, needle) {
+        if (!sel) return false;
+        for (var i = 0; i < sel.options.length; i++) {
+          if (sel.options[i].textContent.indexOf(needle) >= 0) { sel.value = sel.options[i].value; return true; }
+        }
+        return false;
+      }
+      var ls = $("compare-left"), rs = $("compare-right");
+      // 固定对比对象，避免依赖「当前活动标签是哪一个」
+      var okL = pickOpt(ls, "旧甲.txt"), okR = pickOpt(rs, "新甲.txt");
+      if (okL) { ls.dispatchEvent(new Event("change", { bubbles: true })); await wait(250); }
+      if (okR) { rs.dispatchEvent(new Event("change", { bubbles: true })); await wait(350); }
+      var rows = cbody.querySelectorAll(".cmp-row");
+      C.detail.explicit = { okL: okL, okR: okR, rows: rows.length, stat: $("compare-stat").textContent };
+      C.checks.rowsCount = rows.length === 4;          // eq / mod / eq / del
+      C.checks.statText = C.detail.explicit.stat.indexOf("+1") >= 0
+        && C.detail.explicit.stat.indexOf("−2") >= 0;
+      var modRow = cbody.querySelector(".cmp-row.mod");
+      C.checks.modMarked = !!modRow && /cmp-chg-del/.test(modRow.innerHTML) && /cmp-chg-ins/.test(modRow.innerHTML);
+      // 相同行不带类型 class（.cmp-row 本身），有差异的行才带 mod/del/ins
+      C.checks.rowTypes = !!rows[0] && rows[0].className === "cmp-row"
+        && rows[1].classList.contains("mod")
+        && rows[2].className === "cmp-row"
+        && rows[3].classList.contains("del");
+      // 跳到下一处差异
+      $("compare-next").click(); await wait(200);
+      C.checks.jumpFocus = !!cbody.querySelector(".cmp-row.cmp-focus");
+      // 换成两份 Markdown 对比（走 turndown 归一，验证不崩且仍有差异）
+      var mdL = pickOpt(ls, "旧版.md"), mdR = pickOpt(rs, "新版.md");
+      if (mdL) { ls.dispatchEvent(new Event("change", { bubbles: true })); await wait(250); }
+      if (mdR) { rs.dispatchEvent(new Event("change", { bubbles: true })); await wait(350); }
+      C.detail.md = { rows: cbody.querySelectorAll(".cmp-row").length, stat: $("compare-stat").textContent };
+      C.checks.mdCompared = mdL && mdR && C.detail.md.rows >= 3;
+      C.checks.mdHasDiff = cbody.querySelectorAll(".cmp-row.mod, .cmp-row.del, .cmp-row.ins").length >= 1;
+      // 关闭
+      dlg.querySelector("[data-close]").click(); await wait(200);
+      C.checks.closed = !modalOpen(dlg);
+      C.checks.noJsErrors = (window.__PAGE_ERRORS__ || []).length === 0;
+      document.documentElement.setAttribute("data-diag", JSON.stringify(C));
+      // 仅截图用：?mode=compare&shot=1 重新打开弹窗并回到 txt 对照（断言已写完，不影响结果）
+      if (/[?&]shot=1/.test(location.search)) {
+        pickOpt(ls, "旧甲.txt"); pickOpt(rs, "新甲.txt");
+        ls.dispatchEvent(new Event("change", { bubbles: true }));
+        rs.dispatchEvent(new Event("change", { bubbles: true }));
+        await wait(200);
+        if (dlg && !dlg.open) dlg.showModal();
+        await wait(200);
+      }
+      return;
+    }
+
+    // 窄窗口：工作目录侧栏默认折叠（appConfig.workdirOpen=false 时即使宽窗口也折叠）
+    if (MODE === "workdirnarrow") {
+      var WN = { checks: {}, detail: {} };
+      await wait(600);
+      var wn = $("workdir-sidebar");
+      WN.checks.collapsedOnNarrow = wn.classList.contains("hidden");
+      WN.detail.width = window.innerWidth;
+      document.documentElement.setAttribute("data-diag", JSON.stringify(WN));
+      return;
+    }
+
+    // 代码高亮：渲染侧 hljs token + 源码侧 CM6 fenced code 语言着色 + Markdown 往返保真
+    if (MODE === "codehl") {
+      var K = { checks: {}, detail: {} };
+      var BT = String.fromCharCode(96);
+      await wait(400);
+      var ed = $("editor");
+      var codes = ed.querySelectorAll("pre > code.hljs");
+      K.detail.renderCodes = codes.length;
+      K.detail.langs = Array.prototype.map.call(codes, function (c) { return c.className; });
+      var jsTokens = codes[0] ? Array.prototype.map.call(codes[0].querySelectorAll("span[class^=hljs-]"), function (s) { return s.className; }) : [];
+      var pyTokens = codes[1] ? Array.prototype.map.call(codes[1].querySelectorAll("span[class^=hljs-]"), function (s) { return s.className; }) : [];
+      K.detail.jsTokens = jsTokens.slice(0, 10);
+      K.detail.pyTokens = pyTokens.slice(0, 10);
+      function tokenColors(codeEl) {
+        return codeEl ? Array.prototype.map.call(codeEl.querySelectorAll("span"), function (s) {
+          return s.className + "=" + getComputedStyle(s).color + "/" + getComputedStyle(s).fontWeight;
+        }).slice(0, 12) : [];
+      }
+      K.detail.jsTokenColors = tokenColors(codes[0]);
+      K.detail.pyTokenColors = tokenColors(codes[1]);
+      K.checks.renderHighlighted = codes.length === 2 && jsTokens.indexOf("hljs-keyword") >= 0 && jsTokens.indexOf("hljs-number") >= 0;
+      K.detail.distinctColors = Array.from(new Set(K.detail.jsTokenColors.map(function (x) { return x.split("=")[1].split("/")[0]; }))).length;
+      K.checks.vividRender = K.detail.distinctColors >= 4 &&
+        K.detail.jsTokenColors.some(function (x) { return x.indexOf("hljs-keyword=") === 0 && x.indexOf("/600") > 0; });
+      K.checks.codeBlockContrast = (function () {
+        var pre = ed.querySelector("pre");
+        return !!pre && getComputedStyle(pre).backgroundColor !== "rgb(255, 255, 255)";
+      })();
+      K.checks.langDetected = /language-js/.test(K.detail.langs[0] || "") && /language-python/.test(K.detail.langs[1] || "");
+      K.checks.pythonHighlighted = pyTokens.indexOf("hljs-keyword") >= 0;
+      K.checks.noClassLeak = !/hljs/.test(ed.textContent || "");
+
+      // CM6 在渲染模式下宿主隐藏、不布局 .cm-line；先切到源码模式再读源码 token
+      var srcBtn = document.querySelector('#toolbar [data-action="source"]');
+      if (srcBtn) srcBtn.click();
+      await wait(250);
+      var cm = window.__CM6_VIEW__;
+      K.detail.cm6 = !!cm;
+      K.detail.mdLangs = (window.CM6 && window.CM6.mdCodeLanguages) || [];
+      K.checks.cm6Languages = K.detail.mdLangs.indexOf("Python") >= 0 &&
+        K.detail.mdLangs.indexOf("JSON") >= 0 && K.detail.mdLangs.indexOf("Bash") >= 0;
+      var cmLines = cm ? cm.contentDOM.querySelectorAll(".cm-line") : [];
+      var constLine = Array.prototype.find.call(cmLines, function (l) { return /const x/.test(l.textContent || ""); });
+      var defLine = Array.prototype.find.call(cmLines, function (l) { return /def foo/.test(l.textContent || ""); });
+      K.detail.cmConstHTML = constLine ? constLine.innerHTML.slice(0, 240) : null;
+      K.detail.cmDefHTML = defLine ? defLine.innerHTML.slice(0, 240) : null;
+      function tokenSpans(el) { return el ? el.querySelectorAll("span[class]").length : 0; }
+      K.detail.cmConstSpans = tokenSpans(constLine);
+      K.detail.cmDefSpans = tokenSpans(defLine);
+      K.detail.cmConstColors = constLine ? Array.prototype.map.call(constLine.querySelectorAll("span"), function (s) {
+        return s.className + "=" + getComputedStyle(s).color + "/" + getComputedStyle(s).fontWeight;
+      }) : [];
+      K.checks.cmCodeHighlighted = K.detail.cmConstSpans >= 2 && K.detail.cmDefSpans >= 2;
+      K.checks.vividSource = K.detail.cmConstColors.some(function (x) { return x.indexOf("/600") > 0; }) &&
+        new Set(K.detail.cmConstColors.map(function (x) { return x.split("=")[1].split("/")[0]; })).size >= 3;
+
+      // 往返：源码栏内容即 serializeMarkdown 结果，不得把 hljs class / span 写回 .md
+      var back = $("source-view").value;
+      K.detail.roundtrip = back.slice(0, 180);
+      K.checks.roundtripClean = back.indexOf("hljs") < 0 && back.indexOf("<span") < 0 &&
+        back.indexOf(BT + "js") >= 0 && back.indexOf(BT + "python") >= 0 &&
+        /const x = 42;/.test(back);
+      K.checks.noJsErrors = (window.__PAGE_ERRORS__ || []).length === 0;
+      // 仅截图用：断言完成后切回渲染模式核对 hljs 视觉（不影响默认场景）
+      if (/[?&]shot=1/.test(location.search) && srcBtn) { srcBtn.click(); await wait(300); }
+      document.documentElement.setAttribute("data-diag", JSON.stringify(K));
+      return;
+    }
+
+    if (MODE === "jsonc") {
+      var J = { checks: {}, detail: {} };
+      await wait(700);
+      var jerr = document.querySelector("#editor .json-error");
+      var jsv = $("source-view");
+      J.detail.error = jerr ? jerr.textContent.slice(0, 80) : null;
+      J.detail.rows = document.querySelectorAll("#editor table.json-table tbody tr").length;
+      J.detail.srcHasComment = String(jsv.value).indexOf("//") >= 0;
+      J.checks.parsedWithComments = !jerr && J.detail.rows > 0 && J.detail.srcHasComment;
+      var jcell = document.querySelector("#editor td.json-cell[data-path]");
+      if (jcell) {
+        jcell.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+        await wait(100);
+        J.checks.cellEditBlocked = !jcell.querySelector("input,select");
+      }
+      J.checks.originalKept = String(jsv.value).indexOf("业务配置") >= 0
+        && String(jsv.value).indexOf("/*") >= 0;
+      document.documentElement.setAttribute("data-diag", JSON.stringify(J));
+      return;
+    }
+
+    // md 草稿另存为 .json：内容不得丢失，重载后原文仍可见
+    if (MODE === "mdsavejson") {
+      var D = { checks: {}, detail: {} };
+      await wait(600);
+      clickTab(0); await wait(400);
+      var mdEd = $("editor");
+      mdEd.innerHTML = "<p>保存测试甲段落</p><p>第二段乙内容</p>";
+      mdEd.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await wait(250);
+      document.querySelector('#toolbar [data-action="saveas"]').click();
+      await wait(900);
+      var lastSave = (window.__SAVES__ || []).slice(-1)[0] || {};
+      D.detail.save = { path: lastSave.path, kind: lastSave.kind,
+        content: String(lastSave.content || "").slice(0, 160) };
+      D.checks.wroteJson = lastSave.kind === "json"
+        && String(lastSave.path || "").endsWith("草稿.json");
+      D.checks.contentKept = String(lastSave.content || "").indexOf("保存测试甲段落") >= 0
+        && String(lastSave.content || "").indexOf("第二段乙内容") >= 0;
+      var msv = $("source-view");
+      D.detail.after = { src: String(msv.value || "").slice(0, 160),
+        hasError: !!document.querySelector("#editor .json-error") };
+      D.checks.reloadKeepsText = String(msv.value || "").indexOf("保存测试甲段落") >= 0;
+      document.documentElement.setAttribute("data-diag", JSON.stringify(D));
       return;
     }
 

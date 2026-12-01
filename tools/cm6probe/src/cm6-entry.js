@@ -7,10 +7,19 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { markdown } from "@codemirror/lang-markdown";
 import {
   syntaxHighlighting, defaultHighlightStyle, bracketMatching,
-  indentOnInput, foldGutter, foldKeymap, indentUnit
+  indentOnInput, foldGutter, foldKeymap, indentUnit,
+  LanguageDescription, LanguageSupport, StreamLanguage, HighlightStyle
 } from "@codemirror/language";
+import { tags as T } from "@lezer/highlight";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
+import { javascript } from "@codemirror/lang-javascript";
+import { python } from "@codemirror/lang-python";
+import { json } from "@codemirror/lang-json";
+import { css } from "@codemirror/lang-css";
+import { html } from "@codemirror/lang-html";
+import { sql } from "@codemirror/lang-sql";
+import { shell } from "@codemirror/legacy-modes/mode/shell";
 
 /* 矩形（列）选区：不依赖 CM6 原生 Alt+拖（Windows 上 Alt 常被系统/输入法截获）。
  * 触发：Ctrl+Shift+拖，或「列选」按钮进入模式后直接拖；按钮状态由 app.js 同步到 window。
@@ -81,6 +90,45 @@ const mojianRectSelection = ViewPlugin.fromClass(class {
   }
 });
 
+/* Markdown fenced code 内按语言着色：只带常用语言，不引 language-data 全量包（体积可控）。
+ * alias 与常见写法对齐（```js / ```py / ```sh）。未识别的语言回落为纯文本。 */
+const mdCodeLanguages = [
+  LanguageDescription.of({ name: "JavaScript", alias: ["js", "jsx", "mjs", "cjs"], support: javascript({ jsx: true }) }),
+  LanguageDescription.of({ name: "TypeScript", alias: ["ts", "tsx"], support: javascript({ jsx: true, typescript: true }) }),
+  LanguageDescription.of({ name: "Python", alias: ["py"], support: python() }),
+  LanguageDescription.of({ name: "JSON", alias: [], support: json() }),
+  LanguageDescription.of({ name: "CSS", alias: ["scss", "less"], support: css() }),
+  LanguageDescription.of({ name: "HTML", alias: ["xml", "svg", "vue"], support: html() }),
+  LanguageDescription.of({ name: "SQL", alias: [], support: sql() }),
+  LanguageDescription.of({ name: "Bash", alias: ["sh", "shell", "zsh"], // StreamLanguage 必须包进 LanguageSupport：Markdown 嵌套解析器读 support.language.parser，
+  // 直接传 StreamLanguage 会在 ```bash 围栏处抛 "Cannot read properties of undefined (reading 'parser')"。
+  support: new LanguageSupport(StreamLanguage.define(shell)) })
+];
+
+/* 墨笺配色：CM6 默认 defaultHighlightStyle 太淡（用户实测「看不到明显颜色」），
+ * 改成高对比 token 配色 + 关键字/函数加粗；与渲染侧 hljs 主题同一思路。 */
+const mojianHighlight = HighlightStyle.define([
+  { tag: [T.keyword, T.controlKeyword, T.moduleKeyword, T.operatorKeyword], color: "#b91c1c", fontWeight: "600" },
+  { tag: [T.string, T.special(T.string)], color: "#005a9e" },
+  { tag: [T.number, T.bool, T.null, T.atom], color: "#0b6b3a", fontWeight: "600" },
+  { tag: [T.function(T.variableName), T.function(T.propertyName), T.definition(T.variableName)], color: "#7c3aed", fontWeight: "600" },
+  { tag: [T.typeName, T.className, T.namespace], color: "#b45309" },
+  { tag: [T.propertyName, T.attributeName], color: "#0369a1" },
+  { tag: [T.variableName], color: "#0f766e" },
+  { tag: [T.comment], color: "#6b7280", fontStyle: "italic" },
+  { tag: [T.heading], color: "#1d4ed8", fontWeight: "700" },
+  { tag: [T.strong], fontWeight: "700" },
+  { tag: [T.emphasis], fontStyle: "italic" },
+  { tag: [T.link, T.url], color: "#2563eb", textDecoration: "underline" },
+  { tag: [T.monospace], color: "#b91c1c" }
+]);
+
+// 语言按文件类型切换：纯文本必须走无语言模式，否则 Markdown 会把「空行 + 4 空格/Tab 缩进」
+// 当成缩进代码块，命中 T.monospace 的红色高亮（记事.txt 33–40 行就是这么变红的）。
+const langCompartment = new Compartment();
+const markdownLanguage = markdown({ codeLanguages: mdCodeLanguages });
+const plainLanguage = [];
+
 // 墨笺用自研 #line-gutter（与渲染侧统一规格），故提供无行号版扩展集
 const gutterExtensions = [lineNumbers(), highlightActiveLineGutter(), foldGutter()];
 const editorExtensions = [
@@ -88,6 +136,7 @@ const editorExtensions = [
   history(),
   drawSelection(),
   indentOnInput(),
+  syntaxHighlighting(mojianHighlight),
   syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
   bracketMatching(),
   closeBrackets(),
@@ -95,7 +144,7 @@ const editorExtensions = [
   mojianRectSelection,
   highlightActiveLine(),
   highlightSelectionMatches(),
-  markdown(),
+  langCompartment.of(markdownLanguage),
   EditorState.tabSize.of(4),
   EditorState.allowMultipleSelections.of(true),  // 矩形选区需要多段同时选中
   indentUnit.of("    "),
@@ -107,6 +156,10 @@ const editorExtensions = [
 
 window.CM6 = {
   EditorState, EditorView, Compartment, EditorSelection, markdown, mojianRectSelection,
+  mdCodeLanguages: mdCodeLanguages.map(function (d) { return d.name; }),
+  langCompartment: langCompartment,
+  markdownLanguage: markdownLanguage,
+  plainLanguage: plainLanguage,
   baseExtensions: gutterExtensions.concat(editorExtensions),
   noGutterExtensions: editorExtensions
 };

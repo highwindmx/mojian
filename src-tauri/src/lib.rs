@@ -19,6 +19,7 @@ pub fn run() {
             commands::get_app_version,
             commands::open_containing_folder,
             commands::list_supported_files,
+            commands::list_directory,
             commands::read_config,
             commands::write_config,
             commands::load_signatures,

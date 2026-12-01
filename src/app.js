@@ -74,6 +74,8 @@
     unsavedBackups: [],    // 未保存副本索引：{ originalPath, backupPath, time, encoding }；启动时自动恢复到原标签
     openTabs: [],          // 上次会话打开的文件（重启后按路径重开；每项 { path, scroll }，scroll 记忆滚动位置；旧版纯字符串数组仍兼容）
     favorites: [],         // 收藏的标签文件（便于重新打开）；每项 { path, title, kind }，按收藏先后排列
+    workdirOpen: false,    // 工作目录侧栏展开状态（默认折叠；宽窗口首次展开由用户点按钮）
+    workdirWidth: 240,     // 工作目录侧栏宽度（px），可在侧栏拖动调整
   };
   let appConfig = Object.assign({}, DEFAULT_CONFIG);
 
@@ -124,6 +126,7 @@
     slides:     { name:"演示", kind:"action", value:"slides", title:"做成幻灯片播放（仅 Markdown）", svg:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><circle cx="12" cy="16" r="1.5" fill="currentColor" stroke="none"/></svg>' },
     outline:    { name:"大纲", kind:"action", value:"outline", title:"显示/隐藏 Markdown 大纲", label:'大纲', keep:true, reorder:true },
     find:       { name:"查找替换", kind:"action", value:"find", title:"查找 / 替换", svg:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' },
+    compare:    { name:"对比", kind:"action", value:"compare", title:"比较两个文档的差异（左右并排）", always:true, label:'对比' },
     zoomout:    { name:"缩小", kind:"action", value:"zoom-out", title:"缩小", label:'−', keep:true },
     zoomin:     { name:"放大", kind:"action", value:"zoom-in", title:"放大", label:'+', keep:true },
     split:      { name:"分栏", kind:"action", value:"split", title:"左右分屏对照查看", label:'分栏', keep:true, reorder:true },
@@ -146,7 +149,7 @@
     "__divider__",
     "image","video","table","code","hr","emoji",
     "__divider__",
-    "find",
+    "find","compare",
     "__divider__",
     "zoomout","ZOOMLABEL","zoomin","slides","outline","split","source","softwrap",
   ];
@@ -190,9 +193,9 @@
 
   /** 当前可见工具栏项的统一数据源（顺序 + 显隐 + 分隔符），renderToolbar 共用 */
   /** JSON 文档仅保留文件/视图类按钮（表格数据无富文本编辑语义） */
-  const JSON_ALLOWED = { new:1, open:1, prevfile:1, nextfile:1, save:1, saveas:1, find:1, zoomout:1, ZOOMLABEL:1, zoomin:1, split:1, source:1, softwrap:1 };
+  const JSON_ALLOWED = { new:1, open:1, prevfile:1, nextfile:1, save:1, saveas:1, find:1, compare:1, zoomout:1, ZOOMLABEL:1, zoomin:1, split:1, source:1, softwrap:1 };
   /** 纯文本模式：常驻原文视图，故不需要「原文 / 分栏 / 大纲」切换，也不要任何富文本按钮 */
-  const TEXT_ALLOWED = { new:1, open:1, prevfile:1, nextfile:1, save:1, saveas:1, find:1, zoomout:1, ZOOMLABEL:1, zoomin:1, softwrap:1 };
+  const TEXT_ALLOWED = { new:1, open:1, prevfile:1, nextfile:1, save:1, saveas:1, find:1, compare:1, zoomout:1, ZOOMLABEL:1, zoomin:1, softwrap:1 };
 
   function visibleTokens() {
     const cfg = getToolbarConfig();
@@ -221,6 +224,11 @@
   /** 依据配置动态渲染工具栏（分组 / 缩放标签 / 显隐 / 可拖拽） */
   function renderToolbar() {
     if (!toolbar) return;
+    // 告诉 CM6 当前文件类型：纯文本关掉 Markdown 语言，避免缩进被误判成代码块染红。
+    // 打开 / 切标签 / 另存改类型都会走这里，时机早于把内容写进 sourceView。
+    document.dispatchEvent(new CustomEvent("mojian:filekind", {
+      detail: { kind: (currentFile && currentFile.kind) || "markdown" }
+    }));
     toolbar.replaceChildren();
     let lastWasDivider = false;
     visibleTokens().forEach(function (entry) {
@@ -250,7 +258,8 @@
       btn.dataset.tip = item.title || item.name; btn.setAttribute('aria-label', item.title || item.name);
       if (item.svg) btn.innerHTML = item.svg;
       else if (item.label) btn.innerHTML = item.label;
-      if (item.keep) btn.classList.add("keep");
+      // keep = 核心按钮（不可隐藏）；always = 允许隐藏但源码模式下仍可点
+      if (item.keep || item.always) btn.classList.add("keep");
       if (item.value === "softwrap") btn.classList.toggle("active", softWrap);
       if (item.value === "save") {
         const dot = document.createElement("span");
@@ -707,6 +716,15 @@
   const mdOutlineClose = document.getElementById("md-outline-close");
   const folderBtn = document.getElementById("open-folder");
   const filePathEl = document.getElementById("file-path");
+  const workdirToggleBtn = document.getElementById("workdir-toggle");
+  const workdirSidebar = document.getElementById("workdir-sidebar");
+  const workdirList = document.getElementById("workdir-list");
+  const workdirPathEl = document.getElementById("workdir-path");
+  const workdirEmpty = document.getElementById("workdir-empty");
+  const workdirUpBtn = document.getElementById("workdir-up");
+  const compareDialog = document.getElementById("compare-dialog");
+  const compareBody = document.getElementById("compare-body");
+  const compareStat = document.getElementById("compare-stat");
 
   /** 历史栈：每个快照为 { html, caret }，caret 为字符偏移量 */
   let history = [];
@@ -3212,7 +3230,70 @@
    * ===================================================================== */
   let currentJson = null;
   let jsonOk = false;
+  /** 原文含行注释、块注释或尾逗号：表格只读，避免整篇重排把注释冲掉 */
+  let jsonHasComments = false;
   const JSON_PATH_SEP = "\x1f";
+
+  /** 去掉 JSON 文本里的 // 与块注释（字符串内部原样保留）。
+   *  只用于生成「可解析副本」，原文不动——保存仍写回带注释的 sourceView.value。 */
+  function stripJsonComments(text) {
+    let out = "", i = 0, inStr = false, esc = false;
+    while (i < text.length) {
+      const c = text[i], n = text[i + 1];
+      if (inStr) {
+        out += c;
+        if (esc) esc = false;
+        else if (c === "\\") esc = true;
+        else if (c === '"') inStr = false;
+        i++; continue;
+      }
+      if (c === '"') { inStr = true; out += c; i++; continue; }
+      if (c === "/" && n === "/") { while (i < text.length && text[i] !== "\n") i++; continue; }
+      if (c === "/" && n === "*") {
+        i += 2;
+        while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++;
+        i += 2; continue;
+      }
+      out += c; i++;
+    }
+    return out;
+  }
+
+  /** 去掉对象 / 数组末尾多余的逗号（字符串内部原样保留） */
+  function stripJsonTrailingCommas(text) {
+    let out = "", i = 0, inStr = false, esc = false;
+    while (i < text.length) {
+      const c = text[i];
+      if (inStr) {
+        out += c;
+        if (esc) esc = false;
+        else if (c === "\\") esc = true;
+        else if (c === '"') inStr = false;
+        i++; continue;
+      }
+      if (c === '"') { inStr = true; out += c; i++; continue; }
+      if (c === ",") {
+        let j = i + 1;
+        while (j < text.length && /\s/.test(text[j])) j++;
+        if (text[j] === "}" || text[j] === "]") { i++; continue; }
+      }
+      out += c; i++;
+    }
+    return out;
+  }
+
+  /** JSON / JSONC 容错解析：先按严格 JSON，失败再剥注释与尾逗号重试。
+   *  返回 { ok, data, error, hadComments }；hadComments 用于决定表格能否改值。 */
+  function parseJsonLoose(raw) {
+    try { return { ok: true, data: JSON.parse(raw), error: null, hadComments: false }; }
+    catch (e) {
+      const noComment = stripJsonComments(raw);
+      const relaxed = stripJsonTrailingCommas(noComment);
+      if (relaxed === raw) return { ok: false, data: null, error: e, hadComments: false };
+      try { return { ok: true, data: JSON.parse(relaxed), error: null, hadComments: true }; }
+      catch (e2) { return { ok: false, data: null, error: e2, hadComments: true }; }
+    }
+  }
 
   /** 按路径取值；path 段为 \x1f 分隔，数字段表示数组下标 */
   function jsonGetByPath(obj, path) {
@@ -3315,12 +3396,13 @@
   function loadJson(raw) {
     editor.contentEditable = "false";
     closeMdOutline();
-    let data;
-    try { data = JSON.parse(raw); }
-    catch (e) {
+    const parsed = parseJsonLoose(raw);
+    if (!parsed.ok) {
       jsonOk = false;
+      jsonHasComments = false;
       currentJson = null;
-      editor.innerHTML = '<div class="json-error">⚠️ JSON 解析失败（' + escapeHtml(String((e && e.message) || e)) + '）<br>请在右侧原文中修正后保存。</div>';
+      const msg = String((parsed.error && parsed.error.message) || parsed.error);
+      editor.innerHTML = '<div class="json-error">⚠️ JSON 解析失败（' + escapeHtml(msg) + '）<br>请在右侧原文中修正后保存。</div>';
       sourceView.value = raw;
       enterSplitMode();
       updatePlaceholder();
@@ -3329,12 +3411,18 @@
       return;
     }
     jsonOk = true;
-    currentJson = data;
-    editor.innerHTML = renderJsonView(data);
+    jsonHasComments = parsed.hadComments;
+    currentJson = parsed.data;
+    editor.innerHTML = renderJsonView(parsed.data);
     sourceView.value = raw;   // 原样保留：与 contentSignature（源码即真相）一致，打开不误报脏
     enterSplitMode();
     updatePlaceholder();
     updateToolbarState();
+    if (jsonHasComments) {
+      // 注释 / 尾逗号不合严格 JSON 语法：能看能改原文，但不做表格改值，
+      // 否则整篇 JSON.stringify 会把注释和用户排版一起冲掉。
+      setStatus("已按 JSONC 打开：原文含注释，改值请在右侧原文进行");
+    }
   }
 
   /* =====================================================================
@@ -3388,6 +3476,10 @@
     if (!currentFile || currentFile.kind !== "json" || !jsonOk) return;
     const td = e.target.closest("td.json-cell[data-path]");
     if (!td || td.dataset.nested || td.querySelector("input,select")) return;
+    if (jsonHasComments) {
+      setStatus("原文含注释：请在右侧原文中修改，表格改值会重排并丢掉注释", true);
+      return;
+    }
     const path = td.dataset.path;
     const val = jsonGetByPath(currentJson, path);
     const type = val === null ? "null" : typeof val;
@@ -3458,7 +3550,31 @@
           return false;
         },
         renderer: function (token) { return token.text; }
-      }]
+      }],
+      /* fenced code 语法高亮：用已 vendor 的 highlight.js v11，按 info string 选语言；
+         未标注语言时 highlightAuto 兜底，解析失败一律回落纯文本转义，不影响保真。
+         class 里的 language-xxx 会被 turndown 读回 ```xxx，往返不丢信息。 */
+      renderer: {
+        code: function (code, infostring, escaped) {
+          const text = String(code == null ? "" : code);
+          const tag = String(infostring || "").trim().split(/\s+/)[0].toLowerCase();
+          let body;
+          try {
+            const h = window.hljs;
+            if (h && tag && h.getLanguage(tag)) {
+              body = h.highlight(text, { language: tag, ignoreIllegals: true }).value;
+            } else if (h) {
+              body = h.highlightAuto(text).value;
+            } else {
+              body = escapeHtml(text);
+            }
+          } catch (e) {
+            body = escapeHtml(text);
+          }
+          return '<pre><code class="hljs' + (tag ? " language-" + escapeHtml(tag) : "")
+            + '">' + body + "\n</code></pre>";
+        }
+      }
     });
     markedConfigured = true;
   }
@@ -3563,10 +3679,12 @@
   }
 
   /** 把编辑区内容序列化为 Markdown 文本（turndown） */
-  function serializeMarkdown() {
-    if (!window.TurndownService) return editor.innerHTML; // 退化
+  /** 编辑器内容 → Markdown。传 rootHtml 可序列化「非当前标签」的快照 HTML（对比功能要用）。 */
+  function serializeMarkdown(rootHtml) {
+    const html = (typeof rootHtml === "string") ? rootHtml : editor.innerHTML;
+    if (!window.TurndownService) return html; // 退化
     ensureTurndownService();
-    return turndownService.turndown(editor.innerHTML);
+    return turndownService.turndown(html);
   }
 
   /** 估算 MD 往返文本丢失比例：比较编辑器 HTML 可见文本 与 序列化后 MD 文本。
@@ -4304,15 +4422,24 @@
   }
 
   /** 按类型序列化「当前文档」为可写盘文本；保存与「留临时副本」共用同一口径。 */
-  function serializeCurrentForSave(kind) {
+  function serializeCurrentForSave(kind, prevKind) {
     if (kind === "markdown") return serializeMarkdown();
-    if (kind === "json" || kind === "svg" || kind === "text") return sourceView.value;
+    if (kind === "json" || kind === "svg" || kind === "text") {
+      // 同格式保存：右侧原文就是真相（json/svg 打开即分栏，text 打开即原文栏）。
+      // 跨格式另存必须按「当前文档」取文本：纯 WYSIWYG 编辑 md 时 sourceView 并不同步，
+      // 直接取会写出上一次残留的空内容，表现为「另存为 .json 后内容丢失」。
+      if (!prevKind || prevKind === kind) return sourceView.value;
+      if (sourceMode || textMode || splitMode) return sourceView.value;
+      if (prevKind === "markdown") return serializeMarkdown();
+      if (prevKind === "json" || prevKind === "svg" || prevKind === "text") return sourceView.value;
+      return buildFullDocument();
+    }
     return buildFullDocument();
   }
 
   /** 保存当前内容到指定路径（按类型决定序列化方式） */
-  async function saveFileWithContent(path, kind) {
-    const content = serializeCurrentForSave(kind);
+  async function saveFileWithContent(path, kind, prevKind) {
+    const content = serializeCurrentForSave(kind, prevKind);
     if (kind === "markdown") {
       const loss = estimateMdTextLoss(editor.innerHTML, content);
       if (loss > 0.15) {
@@ -4475,7 +4602,7 @@
     // 同步首屏路径指示与"打开位置"按钮（否则另存为之后仍显示"未打开文件"且按钮灰掉）
     setFilePath(path, true);
     const name = path.split(/[\\/]/).pop() || path;
-    const r = await saveFileWithContent(path, kind);
+    const r = await saveFileWithContent(path, kind, prevKind);
     // 跨格式另存（如 html→md）：当前窗口接管新文件身份，按新格式重载视图。
     // 不重载的话：分栏右侧还是按旧格式填的源码、工具栏重渲染后 active 态丢失。
     // （md→html 特例已在上面提前返回；md→md / html→html 同格式无需重载。）
@@ -4509,6 +4636,11 @@
     if (kind === "markdown") {
       loadMarkdown(content);
       savedSignature = content;
+    } else if (kind === "json") {
+      // 跨格式另存成 .json：内容可能不是合法 JSON（如 md 原文），loadJson 会保留原文并提示，
+      // 绝不按 HTML 重载——那会让用户以为刚写的内容丢了。
+      loadJson(content);
+      savedSignature = content;
     } else if (kind === "svg") {
       loadSvg(content);        // 内部已进入分栏（左预览右源码）
       savedSignature = content;
@@ -4519,7 +4651,9 @@
       loadHtmlDocument(content);
       savedSignature = serializedEditorHtml(false);
     }
-    if (kind !== "svg" && kind !== "text") {
+    // svg / text / json 的加载函数内部已确定视图形态（svg/json 强制分栏、text 原文栏），
+    // 不能再按旧的 wasSplit/wasSource 覆盖。
+    if (kind !== "svg" && kind !== "text" && kind !== "json") {
       if (wasSplit) enterSplitMode();
       else if (wasSource) enterSourceMode();
     }
@@ -4601,8 +4735,8 @@
 
   function applyZoom(scale, persist) {
     currentZoom = clampZoom(scale);
-    // 只缩放正文字号：卡片宽度、工具栏、行号栏容器都不变（原先的元素级 zoom
-    // 会把 max-width:820px 的画布一起缩小，导致"缩小按钮"连布局一起缩）。
+    // 只缩放正文字号：画布宽度、工具栏、行号栏容器都不变（原先的元素级 zoom
+    // 会把画布一起缩小，导致"缩小按钮"连布局一起缩）。
     // 用 CSS 变量统一驱动编辑区、源码栏与行号栏，三个区域字号始终同步。
     const root = document.documentElement;
     root.style.setProperty("--editor-font-size", (16 * currentZoom) + "px");
@@ -4628,8 +4762,9 @@
     if (textMode || (currentFile && currentFile.kind === "text")) return;
     const src = sourceView.value;
     if (currentFile && currentFile.kind === "json") {
-      try { currentJson = JSON.parse(src); jsonOk = true; renderJsonTable(); }
-      catch (e) { setStatus("JSON 仍有语法错误：" + e, true); }
+      const p = parseJsonLoose(src);
+      if (p.ok) { currentJson = p.data; jsonOk = true; jsonHasComments = p.hadComments; renderJsonTable(); }
+      else { setStatus("JSON 仍有语法错误：" + (p.error && p.error.message || p.error), true); }
       return;
     }
     if (currentFile && currentFile.kind === "markdown") {
@@ -4802,6 +4937,319 @@
       filePathEl.dataset.tip = path || ""; filePathEl.setAttribute('aria-label', path || "");
     }
     if (folderBtn) folderBtn.disabled = !hasFile;
+    if (workdirToggleBtn) workdirToggleBtn.disabled = !hasFile;
+    // 工作目录跟随当前文件：切换标签/打开文件后刷新侧栏（折叠时也刷，展开即见最新）
+    workdirCurrentPath = path || null;
+    if (workdirOpen) scheduleWorkdirRefresh();
+  }
+
+  /* =====================================================================
+   * 比较两个文档：左右并排差分
+   * 取数口径与「保存」一致——当前标签取内存里的最新内容（含未保存修改），
+   * 其它标签用各自快照还原，所以不必先把文件存盘。PDF / EPUB 没有文本层，不参与。
+   * ===================================================================== */
+  const COMPARE_KINDS = { markdown: 1, html: 1, text: 1, json: 1, svg: 1 };
+  let compareItems = [];
+  let compareLeftId = null;
+  let compareRightId = null;
+  let compareDiffRows = [];      // 有差异的行下标（供上一处 / 下一处跳转）
+  let compareFocusIdx = -1;
+
+  /** 取某个标签的源文本；不可对比的类型返回 null */
+  function compareTextOfTab(tab) {
+    if (!tab || !COMPARE_KINDS[tab.kind]) return null;
+    const snap = tab.snap || {};
+    if (tab.id === activeTabId) {
+      if (tab.kind === "markdown") {
+        return (sourceMode || textMode || splitMode) ? sourceView.value : serializeMarkdown();
+      }
+      if (tab.kind === "html") {
+        return (sourceMode || textMode || splitMode) ? sourceView.value : serializedEditorHtml(false);
+      }
+      return sourceView.value;   // json / svg / text：原文栏即真相
+    }
+    if (tab.kind === "markdown") {
+      return (snap.html != null) ? serializeMarkdown(snap.html) : (snap.source || "");
+    }
+    return snap.source || "";
+  }
+
+  function compareItemLabel(tab) {
+    return baseName(tab.path) + (tab.dirty ? " ●" : "");
+  }
+
+  function compareFillSelects() {
+    [["compare-left", compareLeftId], ["compare-right", compareRightId]].forEach(function (pair) {
+      const sel = document.getElementById(pair[0]);
+      if (!sel) return;
+      sel.replaceChildren();
+      if (!pair[1]) {
+        const ph = document.createElement("option");
+        ph.value = "";
+        ph.textContent = "（请选择）";
+        ph.selected = true;
+        sel.appendChild(ph);
+      }
+      compareItems.forEach(function (it) {
+        const o = document.createElement("option");
+        o.value = it.id;
+        o.textContent = it.label;
+        if (it.id === pair[1]) o.selected = true;
+        sel.appendChild(o);
+      });
+    });
+  }
+
+  function compareRender() {
+    if (!compareBody) return;
+    const L = compareItems.find(function (it) { return it.id === compareLeftId; });
+    const R = compareItems.find(function (it) { return it.id === compareRightId; });
+    const nameL = document.getElementById("compare-left-name");
+    const nameR = document.getElementById("compare-right-name");
+    if (nameL) nameL.textContent = L ? L.label : "—";
+    if (nameR) nameR.textContent = R ? R.label : "—";
+    compareDiffRows = [];
+    compareFocusIdx = -1;
+    if (!L || !R) {
+      compareBody.innerHTML = "";
+      if (compareStat) compareStat.textContent = "请在右侧选择一个文档";
+      return;
+    }
+    const res = window.MojianDiff.buildRows(L.text, R.text);
+    const s = res.stats;
+    if (compareStat) {
+      compareStat.innerHTML = "新增 <span class=\"add\">+" + s.added + "</span>"
+        + " 删除 <span class=\"del\">−" + s.removed + "</span>"
+        + (s.changed ? "（改写 " + s.changed + " 行）" : "")
+        + " · 相同 " + s.same + " 行";
+    }
+    let html = "";
+    res.rows.forEach(function (r, i) {
+      html += '<div class="cmp-row' + (r.t === "eq" ? "" : " " + r.t) + '" data-i="' + i + '">'
+        + '<span class="cmp-no">' + (r.an == null ? "" : r.an) + "</span>"
+        + '<span class="cmp-cell">' + r.lhtml + "</span>"
+        + '<span class="cmp-no">' + (r.bn == null ? "" : r.bn) + "</span>"
+        + '<span class="cmp-cell r">' + r.rhtml + "</span></div>";
+      if (r.t !== "eq") compareDiffRows.push(i);
+    });
+    compareBody.innerHTML = html;
+    compareBody.scrollTop = 0;
+    compareBody.scrollLeft = 0;
+  }
+
+  function compareJump(dir) {
+    if (!compareBody) return;
+    if (!compareDiffRows.length) {
+      showToast("两个文档内容相同，没有差异");
+      return;
+    }
+    compareFocusIdx += dir;
+    if (compareFocusIdx < 0) compareFocusIdx = compareDiffRows.length - 1;
+    if (compareFocusIdx >= compareDiffRows.length) compareFocusIdx = 0;
+    const old = compareBody.querySelector(".cmp-row.cmp-focus");
+    if (old) old.classList.remove("cmp-focus");
+    const el = compareBody.querySelector('.cmp-row[data-i="' + compareDiffRows[compareFocusIdx] + '"]');
+    if (!el) return;
+    el.classList.add("cmp-focus");
+    // 自己算滚动量：scrollIntoView 在 dialog 里会把整页一起带着滚
+    const bodyRect = compareBody.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    const top = compareBody.scrollTop + (elRect.top - bodyRect.top) - bodyRect.height / 2 + elRect.height / 2;
+    compareBody.scrollTop = Math.max(0, top);
+  }
+
+  /** 从磁盘另选一个文件加入对比（不占用标签） */
+  async function compareBrowse() {
+    if (!TAURI) { setStatus("当前环境不支持文件对话框。", true); return null; }
+    let selected;
+    try {
+      selected = await tauriOpen({
+        multiple: false,
+        filters: [
+          { name: "文本类文档", extensions: ["md", "markdown", "html", "htm", "json", "svg"].concat(TEXT_EXTENSIONS) },
+          { name: "所有文件", extensions: ["*"] },
+        ],
+      });
+    } catch (e) {
+      setStatus("选择文件失败：" + e, true);
+      return null;
+    }
+    const path = Array.isArray(selected) ? selected[0] : selected;
+    if (!path) return null;
+    const exist = compareItems.find(function (it) { return it.path === path; });
+    if (exist) {
+      compareRightId = exist.id;
+      compareFillSelects();
+      compareRender();
+      return exist;
+    }
+    try {
+      const fc = await tauriInvoke("open_file", { path: path });
+      const item = { id: "disk:" + path, path: path, label: baseName(path), text: fc.content || "" };
+      compareItems.push(item);
+      compareRightId = item.id;
+      compareFillSelects();
+      compareRender();
+      return item;
+    } catch (e) {
+      setStatus("读取文件失败：" + e, true);
+      return null;
+    }
+  }
+
+  function openCompare() {
+    if (!compareDialog || !window.MojianDiff) {
+      setStatus("对比功能未就绪。", true);
+      return;
+    }
+    captureActiveTab();   // 先把当前标签落进快照，保证下面读到的都是最新内容
+    const list = [];
+    tabs.forEach(function (t) {
+      const text = compareTextOfTab(t);
+      if (text == null) return;
+      list.push({ id: t.id, path: t.path || "", label: compareItemLabel(t), text: text });
+    });
+    compareItems = list;
+    if (!list.length) {
+      showToast("先打开一个文本文档再对比");
+      return;
+    }
+    const cur = list.find(function (it) { return it.id === activeTabId; });
+    compareLeftId = cur ? cur.id : list[0].id;
+    const other = list.filter(function (it) { return it.id !== compareLeftId; });
+    compareRightId = other.length ? other[0].id : null;
+    compareFillSelects();
+    compareRender();
+    openModal(compareDialog);
+    // 只开着一个文档：直接把「选文件…」递到用户面前，省一次点击
+    if (!compareRightId) compareBrowse();
+  }
+
+  /* =====================================================================
+   * 工作目录侧栏：右侧全局侧栏，跨 Markdown / HTML / PDF / EPUB 通用。
+   * 常驻显示当前标签所在目录，双击文件开新标签、双击目录进入子目录；
+   * 与 Markdown 大纲 / PDF 侧栏允许同时显示（不抢左侧宽度）。
+   * ===================================================================== */
+  let workdirOpen = false;
+  let workdirCurrentPath = null;       // 当前文件完整路径（决定显示哪个目录）
+  let workdirDir = null;               // 侧栏当前列举的目录（双击子目录后会下钻）
+  let workdirEntries = [];
+  let workdirTimer = null;
+  let workdirSeq = 0;                  // 异步列举序号，丢弃过期结果防竞态
+
+  function workdirDirname(path) {
+    if (!path) return null;
+    const m = String(path).match(/^(.*)[\\/][^\\/]*$/);
+    return m ? m[1] : null;
+  }
+  function workdirBasename(path) {
+    if (!path) return "";
+    const m = String(path).match(/[\\/]([^\\/]*)$/);
+    return m ? m[1] : String(path);
+  }
+  /** 上一级目录：先去掉末尾斜杠再找最后一段，避免 "D:/文档" 被误算成自身。
+   *  Windows 盘符根补回 "D:/"，Unix 根返回 "/"。 */
+  function workdirParent(dir) {
+    if (!dir) return null;
+    let d = String(dir).replace(/\\/g, "/").replace(/\/+$/, "");
+    const i = d.lastIndexOf("/");
+    if (i < 0) return null;
+    let p = d.slice(0, i);
+    if (!p) return "/";
+    if (/^[A-Za-z]:$/.test(p)) p += "/";
+    return p;
+  }
+  function workdirLayout() {
+    if (!workdirSidebar) return;
+    // 只覆盖主内容区：上沿贴标签栏底，下沿贴状态栏顶（状态栏在 body flex 末尾）
+    const bar = document.getElementById("tab-bar");
+    const sb = document.querySelector(".status-bar");
+    const top = bar ? bar.getBoundingClientRect().bottom : 0;
+    const bottom = sb ? Math.max(0, window.innerHeight - sb.getBoundingClientRect().top) : 0;
+    workdirSidebar.style.top = top + "px";
+    workdirSidebar.style.bottom = bottom + "px";
+  }
+  function applyWorkdirWidth() {
+    let w = parseInt(appConfig.workdirWidth, 10);
+    if (!isFinite(w) || w < 160) w = 240;
+    if (w > 480) w = 480;
+    document.documentElement.style.setProperty("--workdir-width", w + "px");
+  }
+  function setWorkdirOpen(open, persist) {
+    workdirOpen = !!open;
+    if (workdirSidebar) workdirSidebar.classList.toggle("hidden", !workdirOpen);
+    document.body.classList.toggle("workdir-open", workdirOpen);
+    if (persist) saveConfig({ workdirOpen: workdirOpen });
+    if (workdirToggleBtn) workdirToggleBtn.classList.toggle("active", workdirOpen);
+    if (workdirOpen) {
+      workdirLayout();
+      refreshWorkdir();
+      paintEditorGutter();   // 画布右缘退让后，行号层按新几何重算
+    } else {
+      paintEditorGutter();
+    }
+  }
+  function scheduleWorkdirRefresh() {
+    if (workdirTimer) clearTimeout(workdirTimer);
+    workdirTimer = setTimeout(function () { workdirTimer = null; refreshWorkdir(); }, 80);
+  }
+  async function refreshWorkdir(forceDir) {
+    if (!workdirOpen || !workdirList) return;
+    const dir = forceDir || workdirDirname(workdirCurrentPath) || null;
+    if (!dir) {
+      workdirEntries = [];
+      workdirDir = null;
+      renderWorkdir();
+      return;
+    }
+    workdirDir = dir;
+    const seq = ++workdirSeq;
+    try {
+      const list = await tauriInvoke("list_directory", { dir: dir });
+      if (seq !== workdirSeq) return;   // 过期结果丢弃
+      workdirEntries = Array.isArray(list) ? list : [];
+    } catch (e) {
+      if (seq !== workdirSeq) return;
+      workdirEntries = [];
+      setStatus("读取工作目录失败：" + (e && e.message || e), true);
+    }
+    renderWorkdir();
+  }
+  function renderWorkdir() {
+    if (!workdirList) return;
+    if (workdirPathEl) {
+      workdirPathEl.textContent = workdirDir || "（未打开本地文件）";
+      workdirPathEl.dataset.tip = workdirDir || "";
+    }
+    // 盘符根（D:/）没有上一级，按钮直接置灰，避免点了没反应
+    if (workdirUpBtn) workdirUpBtn.disabled = !workdirDir || !workdirParent(workdirDir);
+    workdirList.replaceChildren();
+    const frag = document.createDocumentFragment();
+    workdirEntries.forEach(function (e) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "workdir-item" + (e.path === workdirCurrentPath ? " current" : "");
+      b.dataset.path = e.path || "";
+      b.dataset.isDir = e.is_dir ? "1" : "0";
+      // 目录单击进入（用户习惯：点文件夹就是要展开）；文件仍双击打开，避免误触顶掉当前文档
+      b.addEventListener("click", function () {
+        if (e.is_dir) refreshWorkdir(e.path);
+      });
+      b.addEventListener("dblclick", function () {
+        if (!e.is_dir) openPathInTab(e.path);
+      });
+      const ico = document.createElement("span");
+      ico.className = "wd-ico";
+      ico.textContent = e.is_dir ? "▸" : "·";
+      const name = document.createElement("span");
+      name.className = "wd-name";
+      name.textContent = e.name || workdirBasename(e.path || "");
+      b.appendChild(ico);
+      b.appendChild(name);
+      frag.appendChild(b);
+    });
+    workdirList.appendChild(frag);
+    if (workdirEmpty) workdirEmpty.classList.toggle("hidden", workdirEntries.length > 0);
   }
 
   async function openContainingFolder() {
@@ -4829,6 +5277,36 @@
     });
   }
   if (folderBtn) folderBtn.addEventListener("click", openContainingFolder);
+
+  /* 工作目录侧栏事件接线 */
+  if (workdirToggleBtn) workdirToggleBtn.addEventListener("click", function () { setWorkdirOpen(!workdirOpen, true); });
+  const workdirCloseBtn = document.getElementById("workdir-close");
+  if (workdirCloseBtn) workdirCloseBtn.addEventListener("click", function () { setWorkdirOpen(false, true); });
+  if (workdirUpBtn) workdirUpBtn.addEventListener("click", function () {
+    const parent = workdirParent(workdirDir);
+    if (parent) refreshWorkdir(parent);
+  });
+  window.addEventListener("resize", function () { if (workdirOpen) workdirLayout(); });
+
+  /* 比较文档弹窗接线：选择项变化即重算差分；上一处 / 下一处在差异行之间跳 */
+  if (compareDialog) {
+    compareDialog.querySelectorAll("[data-close]").forEach(function (b) {
+      b.addEventListener("click", function () { closeModal(compareDialog); });
+    });
+    compareDialog.addEventListener("click", function (e) {
+      if (e.target === compareDialog) closeModal(compareDialog);
+    });
+    const cmpLeft = document.getElementById("compare-left");
+    const cmpRight = document.getElementById("compare-right");
+    if (cmpLeft) cmpLeft.addEventListener("change", function () { compareLeftId = cmpLeft.value; compareRender(); });
+    if (cmpRight) cmpRight.addEventListener("change", function () { compareRightId = cmpRight.value || null; compareRender(); });
+    const cmpBrowse = document.getElementById("compare-browse");
+    if (cmpBrowse) cmpBrowse.addEventListener("click", function () { compareBrowse(); });
+    const cmpPrev = document.getElementById("compare-prev");
+    const cmpNext = document.getElementById("compare-next");
+    if (cmpPrev) cmpPrev.addEventListener("click", function () { compareJump(-1); });
+    if (cmpNext) cmpNext.addEventListener("click", function () { compareJump(1); });
+  }
 
   /* =====================================================================
    * 关闭保护：有未保存修改时拦截关窗，弹「保存 / 不保存 / 取消」
@@ -5329,6 +5807,7 @@
       else if (action === "source") toggleSourceMode();
       else if (action === "split") toggleSplitMode();
       else if (action === "softwrap") setSoftWrap(!softWrap);
+      else if (action === "compare") openCompare();
       else if (action === "open-folder") openContainingFolder();
       else if (action === "mergePdf") { if (window.PDFApp) window.PDFApp.merge(); }
       else if (action === "forecolor") { saveSelection(); if (foreColorInput) foreColorInput.click(); }
@@ -5431,8 +5910,9 @@
         commitHistory();
       } else if (currentFile && currentFile.kind === "json") {
         // 分栏右侧（JSON 原文）编辑 → 防抖回填：parse 成功则重渲染表格，失败保留上次有效内容
-        try { currentJson = JSON.parse(src); jsonOk = true; renderJsonTable(); }
-        catch (e) { setStatus("JSON 暂有语法错误，左侧保留上次有效内容", true); }
+        const p = parseJsonLoose(src);
+        if (p.ok) { currentJson = p.data; jsonOk = true; jsonHasComments = p.hadComments; renderJsonTable(); }
+        else { setStatus("JSON 暂有语法错误，左侧保留上次有效内容", true); }
       } else if (currentFile && currentFile.kind === "text") {
         // 纯文本常驻原文栏，右侧即真相，不回填左渲染区（分栏本身已被 textMode 挡住）
       } else {
@@ -6322,6 +6802,9 @@
     setupCloseGuard();   // 关闭保护：有未保存修改时弹确认（须在窗口 API 可用后注册）
     refreshDirtyMark();  // 初始脏标记（恢复上次分栏等操作后再刷一次，保证口径一致）
     applyTheme(appConfig.theme);
+    // 工作目录侧栏：恢复上次的展开状态与宽度（默认折叠，不挤压画布）
+    applyWorkdirWidth();
+    setWorkdirOpen(!!appConfig.workdirOpen, false);
     // 应用上次页面缩放
     try {
       const z = parseFloat(localStorage.getItem("editorZoom"));
