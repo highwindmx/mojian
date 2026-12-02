@@ -131,20 +131,25 @@
   <!-- ============================ 查找替换浮条（两行：查找 / 替换，VS Code 式） ============================ -->
   <div class="find-bar hidden" id="find-bar" role="search">
     <div class="fb-row">
-      <input type="text" id="find-input" placeholder="查找" autocomplete="off" spellcheck="false">
-      <span class="fb-count" id="find-count"></span>
-      <span class="fb-sep" aria-hidden="true"></span>
-      <button type="button" class="fb-toggle" id="find-case"  data-tip="区分大小写" aria-label="区分大小写" aria-pressed="false">Aa</button>
-      <button type="button" class="fb-toggle" id="find-word"  data-tip="全字匹配" aria-label="全字匹配" aria-pressed="false">ab</button>
-      <button type="button" class="fb-toggle" id="find-regex" data-tip="正则表达式" aria-label="正则表达式" aria-pressed="false">.*</button>
-      <span class="fb-sep" aria-hidden="true"></span>
+      <button type="button" id="find-expand" class="fb-expand" aria-expanded="false" aria-label="展开替换栏" data-tip="展开替换栏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="fb-field" id="find-field">
+        <input type="text" id="find-input" placeholder="查找" autocomplete="off" spellcheck="false">
+        <span class="fb-count" id="find-count"></span>
+        <span class="fb-sep" aria-hidden="true"></span>
+        <button type="button" class="fb-toggle" id="find-case"  data-tip="区分大小写" aria-label="区分大小写" aria-pressed="false">Aa</button>
+        <button type="button" class="fb-toggle" id="find-word"  data-tip="全字匹配" aria-label="全字匹配" aria-pressed="false">ab</button>
+        <button type="button" class="fb-toggle" id="find-regex" data-tip="正则表达式" aria-label="正则表达式" aria-pressed="false">.*</button>
+        <button type="button" class="fb-toggle fb-toggle-ico" id="find-sel" data-tip="在选区中查找" aria-label="在选区中查找" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor" stroke="none" opacity="0.5"/></svg></button>
+      </div>
+      <span class="fb-sep fb-sep-out" aria-hidden="true"></span>
       <button type="button" id="find-prev"  data-tip="上一个" aria-label="上一个">↑</button>
       <button type="button" id="find-next"  data-tip="下一个" aria-label="下一个">↓</button>
       <button type="button" id="find-close"  data-tip="关闭" aria-label="关闭">✕</button>
     </div>
     <div class="fb-row fb-row-replace">
-      <input type="text" id="replace-input" placeholder="替换为" autocomplete="off" spellcheck="false">
-      <span class="fb-spacer" aria-hidden="true"></span>
+      <div class="fb-field">
+        <input type="text" id="replace-input" placeholder="替换为" autocomplete="off" spellcheck="false">
+      </div>
       <button type="button" id="find-replace"  data-tip="替换当前" aria-label="替换当前">替换</button>
       <button type="button" id="find-replace-all"  data-tip="全部替换" aria-label="全部替换">全部替换</button>
     </div>

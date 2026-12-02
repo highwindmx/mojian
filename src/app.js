@@ -1961,6 +1961,8 @@
     if (k === "s") { e.preventDefault(); saveFile(); }
     else if (k === "w") { e.preventDefault(); const t = activeTab(); if (t) closeTab(t.id); }
     else if (k === "tab") { e.preventDefault(); cycleTab(e.shiftKey ? -1 : 1); }
+    else if (k === "f" && !e.shiftKey && !e.altKey) { e.preventDefault(); openFindBar(false); }
+    else if (k === "h" && !e.shiftKey && !e.altKey) { e.preventDefault(); openFindBar(true); }
   });
 
   /* =====================================================================
@@ -5839,10 +5841,16 @@
   const findCaseBtn = document.getElementById("find-case");
   const findWordBtn = document.getElementById("find-word");
   const findRegexBtn = document.getElementById("find-regex");
+  const findSelBtn = document.getElementById("find-sel");
+  const findExpandBtn = document.getElementById("find-expand");
   const findCountEl = document.getElementById("find-count");
   let renderFind = null;    // 渲染区匹配：{ matches:[{node,start,end,groups}], key, idx }
   let sourceFind = null;    // 源码区匹配：{ matches:[{start,end,groups}], key, idx }
   let lastFindSide = "editor"; // 分栏模式：查找/替换跟随当前聚焦面板（editor 渲染区 / source 源码）
+  /* 「在选区中查找」的选区快照：{kind:"source",start,end} 或 {kind:"editor",range}。
+     开关打开后固定住当时那段选区，之后点开关/翻匹配不会因为焦点转移而丢。 */
+  let findSelBounds = null;
+  let findSelSeq = 0;       // 选区快照变更计数，参与匹配缓存键
 
   // 编辑内容会移动匹配位置，使已构建的查找结果失效
   function invalidateFind() { renderFind = null; sourceFind = null; updateFindCount(); }
@@ -5864,16 +5872,49 @@
       cs: on(findCaseBtn),
       word: on(findWordBtn),
       regex: on(findRegexBtn),
+      sel: on(findSelBtn),
     };
   }
-  /** 缓存键：任一选项变化都必须让旧匹配失效 */
+  /** 缓存键：任一选项变化都必须让旧匹配失效（选区变化用递增序号参与） */
   function findOptsKey(o) {
-    return o.q + "\u0000" + (o.cs ? 1 : 0) + (o.word ? 1 : 0) + (o.regex ? 1 : 0);
+    return o.q + "\u0000" + (o.cs ? 1 : 0) + (o.word ? 1 : 0) + (o.regex ? 1 : 0) +
+      (o.sel ? "\u0001" + findSelSeq : "");
   }
   /** 全字匹配边界：两侧都不能紧邻字母 / 数字 / 下划线 / 汉字 */
   function isWordBoundary(text, start, end) {
     const isWordCh = function (ch) { return !!ch && /[A-Za-z0-9_\u4e00-\u9fff]/.test(ch); };
     return !isWordCh(text.charAt(start - 1)) && !isWordCh(text.charAt(end));
+  }
+
+  /* ---------- 「在选区中查找」：记录选区快照，只保留完全落在选区内的命中 ---------- */
+  /** 抓一次当前有效选区（编辑区或源码栏）。空选区/不在编辑区内则保留旧快照。 */
+  function captureFindSelection() {
+    if (sourceView && (sourceMode || (splitMode && lastFindSide === "source"))) {
+      if (sourceView.selectionStart !== sourceView.selectionEnd) {
+        findSelBounds = { kind: "source", start: sourceView.selectionStart, end: sourceView.selectionEnd };
+        findSelSeq++;
+      }
+      return;
+    }
+    const s = window.getSelection();
+    if (s && s.rangeCount && !s.isCollapsed) {
+      const r = s.getRangeAt(0);
+      if (editor.contains(r.startContainer) && editor.contains(r.endContainer)) {
+        findSelBounds = { kind: "editor", range: r.cloneRange() };
+        findSelSeq++;
+      }
+    }
+  }
+  /** 命中（node/start/end）是否完全落在选区 Range 内 */
+  function hitWithinRange(bound, node, start, end) {
+    if (!bound) return true;
+    try {
+      const r = document.createRange();
+      r.setStart(node, start);
+      r.setEnd(node, end);
+      return bound.compareBoundaryPoints(Range.START_TO_START, r) <= 0 &&
+        bound.compareBoundaryPoints(Range.END_TO_END, r) >= 0;
+    } catch (e) { return true; }
   }
   /** 在一段文本里找全部命中。
    *  正则模式额外带回 groups（m.slice()），替换时可按 $1..$9 展开；
@@ -5936,7 +5977,7 @@
       if (!o.q) { renderFind = null; sourceFind = null; updateFindCount(); return; }
       const key = findOptsKey(o);
       if (sourceMode || (splitMode && lastFindSide === "source")) {
-        if (!sourceFind || sourceFind.key !== key) sourceFind = { matches: findRangesIn(sourceView.value, o), key: key, idx: -1 };
+        if (!sourceFind || sourceFind.key !== key) sourceFind = { matches: buildSourceMatches(o), key: key, idx: -1 };
       } else if (!renderFind || renderFind.key !== key) {
         renderFind = { matches: buildRenderMatches(o), key: key, idx: -1 };
       }
@@ -5954,11 +5995,26 @@
     wrap.scrollTop = Math.max(0, wrap.scrollTop + targetY - wrap.clientHeight / 2);
   }
 
-  function openFindBar() {
+  /** 展开 / 收起替换行（VS Code 习惯：默认只显示查找行） */
+  function setReplaceOpen(open, focusReplace) {
+    if (!findBar) return;
+    findBar.classList.toggle("replace-open", !!open);
+    if (findExpandBtn) {
+      const tip = open ? "收起替换栏" : "展开替换栏";
+      findExpandBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      findExpandBtn.setAttribute("aria-label", tip);
+      findExpandBtn.setAttribute("data-tip", tip);
+    }
+    if (open && focusReplace && replaceInput) replaceInput.focus();
+  }
+  /** withReplace=true 时打开即展开替换行（Ctrl+H），否则只显示查找行（Ctrl+F / 工具栏） */
+  function openFindBar(withReplace) {
     // 先记录当前聚焦的面板（在焦点转移给查找框之前），用于分栏模式跟随鼠标所在侧
     const ae = document.activeElement;
     if (ae === sourceView) lastFindSide = "source";
     else if (ae === editor || (editor && editor.contains(ae))) lastFindSide = "editor";
+    // 打开前先抓一次选区，供「在选区中查找」用（焦点转到查找框后就取不到了）
+    captureFindSelection();
     // VS Code 习惯：选中的文字直接带进查找框（单行、不过长时才带，避免整段塞进来）
     if (findInput && !findInput.value) {
       let sel = "";
@@ -5980,7 +6036,9 @@
       }
       findBar.classList.remove("hidden");
     }
-    if (findInput) findInput.focus();
+    setReplaceOpen(!!withReplace, false);
+    if (withReplace && replaceInput) replaceInput.focus();
+    else if (findInput) findInput.focus();
     scheduleFindCount();
   }
   function closeFindBar() {
@@ -5994,12 +6052,14 @@
   /* ---------- 渲染区查找：遍历所有文本节点，记录每一处出现，支持上/下翻 ---------- */
   function buildRenderMatches(o) {
     const out = [];
+    const bound = (o.sel && findSelBounds && findSelBounds.kind === "editor") ? findSelBounds.range : null;
     const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, null);
     let n;
     while ((n = walker.nextNode())) {
       if (!n.textContent) continue;
       const hits = findRangesIn(n.textContent, o);
       for (let i = 0; i < hits.length; i++) {
+        if (bound && !hitWithinRange(bound, n, hits[i].start, hits[i].end)) continue;
         out.push({ node: n, start: hits[i].start, end: hits[i].end, groups: hits[i].groups });
       }
     }
@@ -6119,7 +6179,12 @@
     sourceView.scrollTop = Math.max(0, caretY - sourceView.clientHeight / 2);
   }
   function buildSourceMatches(o) {
-    return findRangesIn(sourceView.value, o);
+    let list = findRangesIn(sourceView.value, o);
+    if (o.sel && findSelBounds && findSelBounds.kind === "source") {
+      const b = findSelBounds;
+      list = list.filter(function (m) { return m.start >= b.start && m.end <= b.end; });
+    }
+    return list;
   }
   function stepSource(forward) {
     if (!sourceFind || !sourceFind.matches.length) return -1;
@@ -6215,6 +6280,39 @@
         else if (e.key === "Escape") { e.preventDefault(); closeFindBar(); }
       });
     }
+    /* 「在选区中查找」：打开开关时锁住当时的选区；没有选区就把开关弹回去并提示 */
+    if (findSelBtn) {
+      findSelBtn.addEventListener("click", function () {
+        const willOn = findSelBtn.getAttribute("aria-pressed") !== "true";
+        if (willOn) {
+          captureFindSelection();
+          if (!findSelBounds) {
+            findSelBtn.setAttribute("aria-pressed", "false");
+            showToast("先在文档里选中一段文字，再启用「在选区中查找」");
+            return;
+          }
+        }
+        findSelBtn.setAttribute("aria-pressed", willOn ? "true" : "false");
+        renderFind = null;
+        sourceFind = null;
+        scheduleFindCount();
+        if (findInput) findInput.focus();
+      });
+    }
+    /* 展开 / 收起替换行 */
+    if (findExpandBtn) {
+      findExpandBtn.addEventListener("click", function () {
+        const open = !findBar.classList.contains("replace-open");
+        setReplaceOpen(open, open);
+        if (!open && findInput) findInput.focus();
+      });
+    }
+    /* 编辑区/源码栏选区变化时刷新快照（只在浮条打开且有非空选区时更新） */
+    document.addEventListener("selectionchange", function () {
+      if (!findBar || findBar.classList.contains("hidden")) return;
+      if (!findSelBtn || findSelBtn.getAttribute("aria-pressed") !== "true") return;
+      captureFindSelection();
+    });
     if (replaceInput) replaceInput.addEventListener("keydown", function (e) {
       if (e.key === "Enter") { e.preventDefault(); if (e.isComposing || e.keyCode === 229) return; replaceCurrent(); }
       else if (e.key === "Escape") { e.preventDefault(); closeFindBar(); }
@@ -6244,7 +6342,7 @@
       if (action === "link") handleLink();
       else if (action === "image") handleImage();
       else if (action === "video") handleVideo();
-      else if (action === "find") openFindBar();
+      else if (action === "find") openFindBar(false);
       else if (action === "table") insertTable();
       else if (action === "code") insertCodeBlock();
       else if (action === "hr") insertHr();
@@ -6961,6 +7059,30 @@
   /* ---------- 源码/文本模式：Alt+Shift+鼠标拖矩形（列块）选区 ----------
      浏览器 textarea 原生只支持连续选区，这里用半透明 overlay 显示矩形块，
      复制 / 剪切 / 删除 / 直接输入按「逐行同一列区间」自行处理。 */
+  // 列号一律按「Tab 展开后的视觉列」存储：4 个空格和 1 个 Tab 都占 tabSize 列。
+  // 否则跨行复用列号时会错位（35 行「    铂耐药」/ 36 行「\t基线转移」→ 误选「移与基」）。
+  function colTabSize() {
+    const v = parseFloat(getComputedStyle(sourceView).tabSize);
+    return v > 0 ? v : 4;
+  }
+  function visualColToIndex(s, col) {
+    const tab = colTabSize();
+    let i = 0, n = 0;
+    while (i < s.length && n < col) {
+      if (s.charCodeAt(i) === 9) { n += tab - (n % tab); i++; }
+      else { n++; i++; }
+    }
+    return i;
+  }
+  function indexToVisualCol(s, idx) {
+    const tab = colTabSize();
+    let n = 0;
+    for (let i = 0; i < idx && i < s.length; i++) {
+      if (s.charCodeAt(i) === 9) n += tab - (n % tab);
+      else n++;
+    }
+    return n;
+  }
   const colOverlay = document.getElementById("col-select-overlay");
   const colModeBtn = document.getElementById("col-mode-btn");
   let colSel = null;          // { start:{line,col}, end:{line,col} }
@@ -7027,7 +7149,8 @@
     const m = sourceMetrics(), r = colRange();
     const lines = sourceView.value.split("\n");
     for (let i = r.l1; i <= r.l2; i++) {
-      const len = (lines[i] || "").length;
+      const s = lines[i] || "";
+      const len = indexToVisualCol(s, s.length);   // 视觉列数，Tab 按 tabSize 展开
       const from = Math.min(r.c1, len), to = Math.min(r.c2, Math.max(from, len));
       if (to <= from) continue;
       const d = document.createElement("div");
@@ -7053,17 +7176,21 @@
   function getColText() {
     if (!colSel) return "";
     const lines = sourceView.value.split("\n"), r = colRange(), out = [];
-    for (let i = r.l1; i <= r.l2; i++) out.push((lines[i] || "").slice(r.c1, r.c2));
+    for (let i = r.l1; i <= r.l2; i++) {
+      const s = lines[i] || "";
+      out.push(s.slice(visualColToIndex(s, r.c1), visualColToIndex(s, r.c2)));
+    }
     return out.join("\n");
   }
   /** 删除矩形选区内容，返回原选区首行的起点供插入使用 */
   function deleteColText() {
     if (!colSel) return null;
     const lines = sourceView.value.split("\n"), r = colRange();
-    const pos = lines.slice(0, r.l1).reduce(function (n, s) { return n + s.length + 1; }, 0) + r.c1;
+    const pos = lines.slice(0, r.l1).reduce(function (n, s) { return n + s.length + 1; }, 0)
+      + visualColToIndex(lines[r.l1] || "", r.c1);
     for (let i = r.l1; i <= r.l2; i++) {
       const s = lines[i] || "";
-      lines[i] = s.slice(0, r.c1) + s.slice(r.c2);
+      lines[i] = s.slice(0, visualColToIndex(s, r.c1)) + s.slice(visualColToIndex(s, r.c2));
     }
     sourceView.value = lines.join("\n");
     sourceView.setSelectionRange(pos, pos);

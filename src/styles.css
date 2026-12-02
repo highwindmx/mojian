@@ -1854,8 +1854,7 @@
     top: 124px; /* 兜底值（工具栏 + 标签栏）；实际打开时由 app.js 按标签栏底边动态定位 */
     left: 0;
     right: 0;
-    width: fit-content;             /* 内容定宽；不要 left:50%+translateX（shrink-to-fit 只剩半屏可用宽） */
-    max-width: calc(100vw - 20px);
+    width: min(460px, calc(100vw - 20px));   /* 定宽浮条：两行输入框都占满剩余宽度（勿用 left:50%+translateX） */
     margin: 0 auto;
     display: flex;
     flex-direction: column;         /* 两行上下排列 */
@@ -1875,22 +1874,54 @@
     gap: 6px;
     min-width: 0;
   }
-  .find-bar input[type="text"] {
-    flex: 1 1 220px;                 /* 两行的输入框等宽，随浮条一起收缩 */
-    min-width: 120px;
-    padding: 5px 8px;
+  /* 替换行默认折叠（VS Code 习惯）：Ctrl+F 只查找，Ctrl+H / 点左侧箭头展开 */
+  .find-bar:not(.replace-open) .fb-row-replace { display: none; }
+  .fb-row-replace { padding-left: 26px; }   /* 让替换框与查找框左边缘对齐（箭头 20px + gap 6px） */
+  .find-bar .fb-expand {
+    min-width: 20px;
+    min-height: 28px;
+    padding: 0 2px;
+    border: none;
+    background: transparent;
+    color: var(--color-muted);
+    line-height: 1;
+    transition: color 0.12s;
+  }
+  .find-bar .fb-expand:hover { color: var(--color-text); background: transparent; border: none; }
+  .find-bar .fb-expand svg { width: 14px; height: 14px; display: block; transition: transform 0.12s; }
+  .find-bar .fb-expand[aria-expanded="true"] svg { transform: rotate(180deg); }
+  /* 输入框外壳：Aa / ab / .* 开关与匹配计数都收进框内，输入区占满剩余宽度 */
+  .fb-field {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    flex: 1 1 260px;
+    min-width: 0;
+    padding: 0 5px 0 0;
     border: 1px solid var(--color-border-strong);
     border-radius: 6px;
+    background: var(--color-bg);
+  }
+  .fb-field:focus-within { border-color: var(--color-primary); }
+  .find-bar input[type="text"] {
+    flex: 1 1 auto;
+    min-width: 60px;
+    padding: 5px 8px;
+    border: none;
+    border-radius: 6px 0 0 6px;
     font-size: 13px;
     outline: none;
-    background: var(--color-bg);
+    background: transparent;
     color: var(--color-text);
   }
-  .find-bar input[type="text"]:focus { border-color: var(--color-primary); }
   /* 匹配计数：定宽右对齐，避免数字变化时整行抖动 */
   .fb-count {
-    flex: 0 0 auto;
-    min-width: 52px;
+    flex: 0 1 auto;
+    min-width: 44px;
+    max-width: 80px;
+    margin-right: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
     text-align: right;
     font-size: 12px;
     color: var(--color-muted);
@@ -1906,7 +1937,6 @@
     background: var(--color-border);
     margin: 0 2px;
   }
-  .fb-spacer { flex: 1 1 auto; }
   .find-bar button {
     flex: 0 0 auto;
     white-space: nowrap;             /* 中文按钮文字绝不折断成竖排 */
@@ -1922,15 +1952,22 @@
     line-height: 1;
   }
   .find-bar button:hover { background: var(--color-bg); border-color: var(--color-border-strong); }
-  /* 三个开关按钮（Aa / ab / .*）：按下态用底色区分，一眼看出哪些开着 */
-  .find-bar .fb-toggle {
+  /* 三个开关按钮（Aa / ab / .*）：嵌在输入框内，按下态用底色区分，一眼看出哪些开着 */
+  .fb-field .fb-toggle {
+    flex: 0 0 auto;
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0 4px;
+    border: none;
+    border-radius: 4px;
     font-family: Consolas, "Courier New", monospace;
-    font-size: 12.5px;
+    font-size: 12px;
     color: var(--color-muted);
   }
-  .find-bar .fb-toggle[aria-pressed="true"] {
+  .fb-field .fb-toggle:hover { background: var(--color-surface); border: none; }
+  .fb-field .fb-toggle-ico svg { width: 14px; height: 14px; display: block; }
+  .fb-field .fb-toggle[aria-pressed="true"] {
     background: var(--color-primary-soft);
-    border-color: var(--color-primary);
     color: var(--color-primary);
     font-weight: 600;
   }

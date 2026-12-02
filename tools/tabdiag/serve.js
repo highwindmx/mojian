@@ -1378,6 +1378,29 @@ ${mode === "pdf" ? PDF_STUB : ""}
       C.detail.colWrap.after = sv.wrap;
       C.checks.colModeRestoresWrap = sv.wrap === wrapBeforeCol
         && document.querySelector('#toolbar [data-action="softwrap"]').classList.contains("active");
+      // 回归：4 个空格缩进 vs 1 个 Tab 缩进，跨行列选必须按「Tab 展开后的视觉列」对齐。
+      // 旧实现把字符索引当列号，36 行会选中「移与基」而不是「基线转」。
+      colBtn.click(); await wait(60);
+      sv.value = "    铂耐药卵巢癌 入组完成 数据处理中Q3\\n\\t基线转移与基线疗评记录\\n\\t病灶类型与记录描述";
+      await wait(80);
+      var tabTxt = sv.value;
+      function cellXY(ln, idx, isLeft) {
+        var line = view.state.doc.line(ln);
+        var co = view.coordsAtPos(line.from + idx);
+        return { x: isLeft ? co.left + 1 : co.right - 1, y: (co.top + co.bottom) / 2 };
+      }
+      var p1 = cellXY(1, 4, true), p2 = cellXY(2, 4, true), p3 = cellXY(3, 1, true);
+      p2.x -= 1; p2.y = p3.y;
+      var ct2 = document.querySelector("#cm6-host .cm-content");
+      ct2.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true,
+        button: 0, clientX: p1.x, clientY: p1.y }));
+      document.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, buttons: 1,
+        clientX: p2.x, clientY: p2.y }));
+      document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, buttons: 0 }));
+      C.detail.tabIndentPicked = view.state.selection.ranges.map(function (r) { return tabTxt.slice(r.from, r.to); });
+      C.checks.tabIndentColumnAligned = C.detail.tabIndentPicked.join("|") === "铂耐药|基线转|病灶类";
+      if (window.__MOJIAN_COL_MODE__) colBtn.click();
+      await wait(60);
       // 两空格硬换行：源码栏行尾两空格 + 换行，渲染页应产生 <br>
       clickTab(0); await wait(400);
       var ew = $("editor-wrap");
@@ -1635,6 +1658,24 @@ ${mode === "pdf" ? PDF_STUB : ""}
       F2.detail.rows = bar ? bar.querySelectorAll(".fb-row").length : 0;
       F2.detail.toggles = bar ? bar.querySelectorAll(".fb-toggle").length : 0;
       F2.detail.hasReplaceRow = !!document.querySelector("#find-bar .fb-row-replace");
+      var replRow = document.querySelector("#find-bar .fb-row-replace");
+      F2.detail.replaceDisplay = replRow ? getComputedStyle(replRow).display : "(none)";
+      F2.checks.replaceCollapsedByDefault = F2.detail.replaceDisplay === "none";
+      $("find-expand").click(); await wait(220);
+      F2.detail.replaceDisplayOpen = replRow ? getComputedStyle(replRow).display : "(none)";
+      F2.checks.expandShowsReplace = F2.detail.replaceDisplayOpen !== "none";
+      function R1(s) {
+        var e = document.querySelector(s);
+        if (!e) return null;
+        var r = e.getBoundingClientRect();
+        return { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) };
+      }
+      var rpOpen = R1(".fb-row-replace .fb-field"), riOpen = R1("#replace-input");
+      F2.detail.replRectsOpen = { field: rpOpen, input: riOpen };
+      F2.checks.replInputWide = !!(rpOpen && riOpen && riOpen.w >= rpOpen.w - 12);
+      $("find-expand").click(); await wait(150);
+      F2.detail.replaceDisplayClosed = replRow ? getComputedStyle(replRow).display : "(none)";
+      F2.checks.collapseHidesReplace = F2.detail.replaceDisplayClosed === "none";
       var fi = $("find-input");
       function typeFind(v) { fi.value = v; fi.dispatchEvent(new Event("input", { bubbles: true })); }
       typeFind("甲");
@@ -1649,6 +1690,28 @@ ${mode === "pdf" ? PDF_STUB : ""}
       F2.detail.countTestWordOn = $("find-count").textContent;
       F2.detail.wordPressed = $("find-word").getAttribute("aria-pressed");
       $("find-word").click(); await wait(120);
+      // 选区查找：把第一处 test 选中，启用后应只剩 1 处；关掉回到 1 / 2
+      (function selFirstTest() {
+        var w = document.createTreeWalker($("editor"), NodeFilter.SHOW_TEXT, null), n2;
+        while ((n2 = w.nextNode())) {
+          var i = n2.textContent.indexOf("test");
+          if (i >= 0) {
+            var rg = document.createRange();
+            rg.setStart(n2, i); rg.setEnd(n2, i + 4);
+            var sl = window.getSelection();
+            sl.removeAllRanges(); sl.addRange(rg);
+            return;
+          }
+        }
+      })();
+      await wait(150);
+      $("find-sel").click(); await wait(550);
+      F2.detail.countSel = $("find-count").textContent;
+      F2.detail.selPressed = $("find-sel").getAttribute("aria-pressed");
+      $("find-sel").click(); await wait(450);
+      F2.detail.countSelOff = $("find-count").textContent;
+      F2.checks.findInSelection = F2.detail.countSel === "1 / 1" && F2.detail.selPressed === "true";
+      F2.checks.selOffRestores = F2.detail.countSelOff === "1 / 2";
       // 正则：甲|乙 命中 甲(3) + 乙(1) = 4
       $("find-regex").click();
       typeFind("甲|乙");
@@ -1666,7 +1729,8 @@ ${mode === "pdf" ? PDF_STUB : ""}
       F2.detail.countBadRegex = $("find-count").textContent;
       F2.checks.barOpen = F2.detail.open === true;
       F2.checks.twoRows = F2.detail.rows === 2 && F2.detail.hasReplaceRow === true;
-      F2.checks.threeToggles = F2.detail.toggles === 3;
+      F2.checks.fourToggles = F2.detail.toggles === 4;
+      F2.checks.selTogglePresent = !!$("find-sel");
       F2.checks.countPlain = F2.detail.countPlain === "1 / 3";
       F2.checks.wordMatch = F2.detail.countTestWordOff === "1 / 2" && F2.detail.countTestWordOn === "1 / 1"
         && F2.detail.wordPressed === "true";
@@ -1674,6 +1738,13 @@ ${mode === "pdf" ? PDF_STUB : ""}
       F2.checks.noResult = F2.detail.countNone === "无结果";
       F2.checks.badRegex = F2.detail.countBadRegex === "正则无效";
       F2.checks.noJsErrors = (window.__PAGE_ERRORS__ || []).length === 0;
+      // 版式几何：开关必须完全落在输入框外壳内，两行输入框各自占满剩余宽度
+      var fr = R1("#find-field"), rr = R1("#find-regex"), ir = R1("#find-input");
+      F2.detail.rects = { bar: R1("#find-bar"), field: fr, input: ir, regex: rr };
+      F2.checks.togglesInField = !!(fr && rr && rr.r <= fr.r - 4);
+      F2.checks.findInputWide = !!(fr && ir && ir.w >= 120);
+      // 截图用：&expand=1 时停留在「替换行展开」状态
+      if (/[?&]expand=1/.test(location.search)) { $("find-expand").click(); await wait(250); }
       document.documentElement.setAttribute("data-diag", JSON.stringify(F2));
       return;
     }

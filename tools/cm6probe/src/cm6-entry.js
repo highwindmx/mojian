@@ -1,4 +1,4 @@
-import { EditorState, Compartment, EditorSelection } from "@codemirror/state";
+import { EditorState, Compartment, EditorSelection, countColumn, findColumn } from "@codemirror/state";
 import {
   EditorView, ViewPlugin, lineNumbers, highlightActiveLine, highlightActiveLineGutter,
   keymap, drawSelection, highlightSpecialChars
@@ -43,7 +43,10 @@ const mojianRectSelection = ViewPlugin.fromClass(class {
     const pos = this.view.posAtCoords({ x: e.clientX, y: e.clientY }, false);
     if (pos == null) return null;
     const line = this.view.state.doc.lineAt(pos);
-    return { line: line.number, col: pos - line.from };
+    // 列号必须是「Tab 展开后的视觉列」，不能是字符索引：
+    // 4 个空格 = 4 列，1 个 Tab 也 = tabSize(4) 列；若按字符索引跨行复用，
+    // 36 行（\t基线转移…）会整体前移 3 列，选中「移与基」而非「基线转」。
+    return { line: line.number, col: countColumn(line.text, this.view.state.tabSize, pos - line.from) };
   }
   down(e) {
     if (!this.byKey(e)) return;
@@ -71,10 +74,12 @@ const mojianRectSelection = ViewPlugin.fromClass(class {
     const l1 = Math.min(d.a.line, d.b.line), l2 = Math.max(d.a.line, d.b.line);
     const c1 = Math.min(d.a.col, d.b.col), c2 = Math.max(d.a.col, d.b.col);
     const ranges = [];
+    const tabSize = this.view.state.tabSize;
     for (let n = l1; n <= l2; n++) {
       const line = this.view.state.doc.line(n);
-      const from = line.from + Math.min(c1, line.length);
-      const to = line.from + Math.min(c2, line.length);
+      // 反向换算：视觉列 → 该行字符索引。每行独立换算，Tab / 空格缩进自动对齐。
+      const from = line.from + findColumn(line.text, c1, tabSize);
+      const to = line.from + findColumn(line.text, c2, tabSize);
       if (to > from) ranges.push(EditorSelection.range(from, to));
     }
     window.__CM6_RECT_DIAG__ = { l1: l1, l2: l2, c1: c1, c2: c2, n: ranges.length };
@@ -158,7 +163,7 @@ const editorExtensions = [
 ];
 
 window.CM6 = {
-  EditorState, EditorView, Compartment, EditorSelection, markdown, mojianRectSelection,
+  EditorState, EditorView, Compartment, EditorSelection, countColumn, findColumn, markdown, mojianRectSelection,
   mdCodeLanguages: mdCodeLanguages.map(function (d) { return d.name; }),
   langCompartment: langCompartment,
   markdownLanguage: markdownLanguage,
