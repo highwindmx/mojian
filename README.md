@@ -83,7 +83,7 @@ cd src-tauri
 cargo build --release
 ```
 
-产物在 `src-tauri/target/release/mojian.exe`。细节见 [BUILD.md](./BUILD.md)。
+产物在 `src-tauri/target/release/mojian.exe`。细节见 [BUILD.md](./docs/BUILD.md)。
 
 ## 🧱 技术栈（开发者）
 
@@ -98,12 +98,9 @@ cargo build --release
 mojian/
 ├── src/               # 界面与前端逻辑（vendor/ 为离线第三方库）
 ├── src-tauri/         # Rust 程序、配置、图标
-├── docs/              # 截图和架构设计
-├── examples/          # 示例文件
+├── docs/              # 截图、架构设计、BUILD.md、CHANGELOG.md
 ├── tools/             # 验证与图标生成脚本
-├── .github/workflows/ # 多平台自动构建（含 Windows 便携版 ZIP）
-├── BUILD.md           # 构建细节
-└── CHANGELOG.md       # 版本记录
+└── .github/workflows/ # 多平台自动构建（含 Windows 便携版 ZIP）
 ```
 
 ## ⚠️ 已知限制

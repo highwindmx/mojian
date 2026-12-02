@@ -529,8 +529,6 @@ npm run tauri build      # 等价：cargo tauri build
 
 ## 10. 类图（Mermaid）
 
-> 完整图另存于 `docs/class-diagram.mermaid`。
-
 ```mermaid
 classDiagram
     %% ---------- 前端（JS）侧 ----------
@@ -620,7 +618,7 @@ classDiagram
     FileIO ..> MarkdownBridge : 加载/序列化MD
     MarkdownBridge ..> EditorCore : 注入编辑器
 
-    DragDropHandler ..> TauriGlobalAPI : listen(tauri://drag-drop)
+    DragDropHandler ..> TauriGlobalAPI : listen(tauri drag-drop)
     DragDropHandler ..> FileIO : openFileWithPath(path)
 
     DialogBridge ..> TauriGlobalAPI : dialog.open / save
@@ -636,8 +634,6 @@ classDiagram
 ---
 
 ## 11. 程序调用流程（Mermaid 时序图）
-
-> 完整图另存于 `docs/sequence-diagram.mermaid`。
 
 ### 11.1 打开文件（菜单/对话框）
 

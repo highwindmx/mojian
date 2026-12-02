@@ -121,7 +121,9 @@ window.PDFApp = (function () {
   //   使签章在当前旋转下正立显示（PDF 页 /Rotate 顺时针，故 rot = 显示旋转即可抵消）。
   let signatures = [];     // [{ id, page, cx, cy, w, h, rot, dataUrl, bytes }]
   let sigScale = 1;        // 签章放置时的整体缩放（弹窗「大小」滑块，1 = 原始画板尺寸）
-  let sigWhiteBg = true;   // 导出时把签名合成到白底（去掉 alpha/SMask，避免 Adobe 报"页面错误"）
+  let sigWhiteBg = false;  // 默认透明底（与 Acrobat 一致）；勾选则合成白底，供老旧阅读器兜底。
+                           // 旧版用 Stamp 注释外观流时透明 PNG 的 /SMask 会让 Adobe 报"页面错误"，
+                           // 现签章已改为绘入页面内容流，/SMask 为标准 PDF 功能，Acrobat 原生支持。
   let sigSeq = 0;          // 签章自增 id（前端交互/编辑定位用）
   let pendingSig = null;   // { dataUrl, bytes, w, h }  待放置的签章
   let sigReplaceId = null; // 替换模式：正在被替换的签章 id（非 null 时选图直接替换，不进放置态）
@@ -2313,9 +2315,10 @@ window.PDFApp = (function () {
     img.src = dataUrl;
   }
 
-  /* 把签名 PNG 合成到白底，去掉透明通道（alpha/SMask）。
-     透明签名经 pdf-lib embedPng 会写入 /SMask，作为 Stamp 注释外观流时
-     Adobe 常报"本页面存在错误"。白底不透明图无 SMask，Acrobat 最稳。 */
+  /* 可选兜底：把透明签名合成到白底，去掉 alpha/SMask。
+     旧版签章走 Stamp 注释外观流（/AP）时，透明 PNG 的 /SMask 会让 Adobe 报
+     "本页面存在错误"；现签章绘入页面内容流，透明为标准 PDF 功能、无需涂白。
+     仅当用户在弹窗勾选「白底」时才调用，用于个别老旧阅读器兼容。 */
   function flattenSigToWhite(pngBytes) {
     return new Promise(function (resolve) {
       let url;

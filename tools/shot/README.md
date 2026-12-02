@@ -21,7 +21,7 @@ node tools/shot/serve.js          # 监听 127.0.0.1:8897
 ... --screenshot="docs/images/screenshot-json.png" "http://127.0.0.1:8897/shot.html?json"
 ```
 
-- `?md` 打开内置的 Markdown 示例（`MD_SAMPLE`），`?json` 打开 `examples/patient-visits.json`。
+- `?md` 打开内置的 Markdown 示例（`MD_SAMPLE`），`?json` 用内联样例复现 JSON 表格对照（原 `examples/patient-visits.json` 已在截图完成后删除）。
 - 窗口宽 1560 是**实测的工具栏不换行阈值**，矮一点或窄一点会看到工具栏折行，截出来像排版 bug。
 - 出图比例 1560×964 ≈ 1.618（与默认启动窗口的黄金分割一致）。
 

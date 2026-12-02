@@ -52,7 +52,13 @@ function buildPage(kind, winSize) {
 
   let payload;
   if (kind === "json") {
-    const raw = fs.readFileSync(path.join(root, "examples/patient-visits.json"), "utf8");
+    // 截图已完成、不再更新；原 examples/patient-visits.json 已删除，
+    // 这里内联等价样例，保证 ?json 截图仍能复现当时的画面。
+    const raw = JSON.stringify([
+      { patient: "0101", visit: "C1D1", date: "2026-09-02", doseMg: 27, completed: true, note: "首次给药，耐受良好" },
+      { patient: "0101", visit: "C2D1", date: "2026-09-23", doseMg: 50, completed: true, note: "" },
+      { patient: "0102", visit: "C1D1", date: "2026-09-10", doseMg: 25, completed: false, note: "DLT 观察期暂停" }
+    ], null, 2);
     payload = { path: "D:/文档/受试者随访.json", kind: "json", content: raw };
   } else {
     payload = { path: "D:/文档/墨笺功能一览.md", kind: "markdown", content: MD_SAMPLE };

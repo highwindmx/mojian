@@ -709,6 +709,7 @@ ${mode === "pdf" ? PDF_STUB : ""}
         cancelStaysOnPdf: R.pdf.stillOnPdf,
         savedAndSwitched: R.pdf.savedAndSwitched,
         dirtyCleared: R.pdf.dirtyCleared,
+        sigWhiteBgDefaultOff: $("pdf-sign-white") ? $("pdf-sign-white").checked === false : true,
         noJsErrors: (window.__PAGE_ERRORS__ || []).length === 0
       };
       document.documentElement.setAttribute("data-diag", JSON.stringify(R));
