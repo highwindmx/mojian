@@ -128,6 +128,9 @@ const mojianHighlight = HighlightStyle.define([
 const langCompartment = new Compartment();
 const markdownLanguage = markdown({ codeLanguages: mdCodeLanguages });
 const plainLanguage = [];
+// .json 文件源码栏用真正的 JSON 语法：套 Markdown 会把根数组的 [ ... ] 当成链接，
+// 整段染成蓝字加下划线。
+const jsonLanguage = json();
 
 // 墨笺用自研 #line-gutter（与渲染侧统一规格），故提供无行号版扩展集
 const gutterExtensions = [lineNumbers(), highlightActiveLineGutter(), foldGutter()];
@@ -160,6 +163,7 @@ window.CM6 = {
   langCompartment: langCompartment,
   markdownLanguage: markdownLanguage,
   plainLanguage: plainLanguage,
+  jsonLanguage: jsonLanguage,
   baseExtensions: gutterExtensions.concat(editorExtensions),
   noGutterExtensions: editorExtensions
 };

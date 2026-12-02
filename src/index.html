@@ -13,18 +13,10 @@
 <body>
   <!-- ============================ 顶部应用栏 ============================ -->
   <header class="app-header">
-    <div class="header-actions">
+    <div class="header-actions header-left">
       <button id="open-folder" class="header-btn"  data-tip="打开文件所在的文件夹" aria-label="打开文件所在的文件夹" disabled>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
         <span>打开位置</span>
-      </button>
-      <button id="workdir-toggle" class="header-btn"  data-tip="显示 / 隐藏工作目录" aria-label="显示 / 隐藏工作目录" disabled>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg>
-        <span>目录</span>
-      </button>
-      <button id="toolbar-settings-btn" class="header-btn"  data-tip="打开设置" aria-label="打开设置">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        <span>设置</span>
       </button>
       <button type="button" id="tab-fav" class="header-btn" data-tip="打开收藏夹" aria-label="打开收藏夹">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-8-4.9-8-10.5A4.5 4.5 0 0 1 12 6a4.5 4.5 0 0 1 8 4.5C20 16.1 12 21 12 21z" fill="currentColor" stroke="none"/></svg>
@@ -44,6 +36,17 @@
         <option value="utf-16le">UTF-16 小端</option>
         <option value="utf-16be">UTF-16 大端</option>
       </select>
+    </div>
+    <!-- 右侧：全局入口（目录 / 设置）固定靠右，与左侧的文档操作分开 -->
+    <div class="header-actions header-right">
+      <button id="workdir-toggle" class="header-btn"  data-tip="显示 / 隐藏工作目录" aria-label="显示 / 隐藏工作目录" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg>
+        <span>目录</span>
+      </button>
+      <button id="toolbar-settings-btn" class="header-btn"  data-tip="打开设置" aria-label="打开设置">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>设置</span>
+      </button>
     </div>
   </header>
 
@@ -121,19 +124,30 @@
   <!-- ============================ 状态栏 ============================ -->
   <div class="status-bar">
     <span class="file-path" id="file-path"  data-tip="">未打开文件</span>
+    <span class="file-state" id="file-state" aria-live="polite"></span>
     <span class="status-stats" id="status"></span>
   </div>
 
-  <!-- ============================ 查找替换浮条 ============================ -->
-  <div class="find-bar hidden" id="find-bar">
-    <input type="text" id="find-input" placeholder="查找" autocomplete="off">
-    <input type="text" id="replace-input" placeholder="替换为" autocomplete="off">
-    <label title="区分大小写"><input type="checkbox" id="find-case"> 区分</label>
-    <button id="find-prev"  data-tip="上一个" aria-label="上一个">↑</button>
-    <button id="find-next"  data-tip="下一个" aria-label="下一个">↓</button>
-    <button id="find-replace"  data-tip="替换当前" aria-label="替换当前">替换</button>
-    <button id="find-replace-all"  data-tip="全部替换" aria-label="全部替换">全部</button>
-    <button id="find-close"  data-tip="关闭" aria-label="关闭">✕</button>
+  <!-- ============================ 查找替换浮条（两行：查找 / 替换，VS Code 式） ============================ -->
+  <div class="find-bar hidden" id="find-bar" role="search">
+    <div class="fb-row">
+      <input type="text" id="find-input" placeholder="查找" autocomplete="off" spellcheck="false">
+      <span class="fb-count" id="find-count"></span>
+      <span class="fb-sep" aria-hidden="true"></span>
+      <button type="button" class="fb-toggle" id="find-case"  data-tip="区分大小写" aria-label="区分大小写" aria-pressed="false">Aa</button>
+      <button type="button" class="fb-toggle" id="find-word"  data-tip="全字匹配" aria-label="全字匹配" aria-pressed="false">ab</button>
+      <button type="button" class="fb-toggle" id="find-regex" data-tip="正则表达式" aria-label="正则表达式" aria-pressed="false">.*</button>
+      <span class="fb-sep" aria-hidden="true"></span>
+      <button type="button" id="find-prev"  data-tip="上一个" aria-label="上一个">↑</button>
+      <button type="button" id="find-next"  data-tip="下一个" aria-label="下一个">↓</button>
+      <button type="button" id="find-close"  data-tip="关闭" aria-label="关闭">✕</button>
+    </div>
+    <div class="fb-row fb-row-replace">
+      <input type="text" id="replace-input" placeholder="替换为" autocomplete="off" spellcheck="false">
+      <span class="fb-spacer" aria-hidden="true"></span>
+      <button type="button" id="find-replace"  data-tip="替换当前" aria-label="替换当前">替换</button>
+      <button type="button" id="find-replace-all"  data-tip="全部替换" aria-label="全部替换">全部替换</button>
+    </div>
   </div>
 
   <!-- ============================ 链接对话框 ============================ -->
@@ -247,8 +261,10 @@
       <button type="button" class="modal-close" data-close aria-label="关闭">×</button>
       <div class="tb-tabs" id="tb-tabs">
         <button type="button" class="tb-tab active" data-tab="toolbar">工具栏</button>
-        <button type="button" class="tb-tab" data-tab="assoc">文件关联</button>
+        <button type="button" class="tb-tab" data-tab="editor">编辑器</button>
+        <button type="button" class="tb-tab" data-tab="file">文件</button>
         <button type="button" class="tb-tab" data-tab="other">其他</button>
+        <button type="button" class="tb-tab" data-tab="about">关于</button>
       </div>
       <div class="tb-scroll-body">
       <div class="tb-tab-panel" id="tb-panel-toolbar">
@@ -275,28 +291,191 @@
           <button type="button" id="toolbar-reset">恢复默认</button>
         </div>
       </div>
-      <div class="tb-tab-panel hidden" id="tb-panel-assoc">
-        <div class="tb-assoc-block">
-          <div class="tb-assoc-title">文件类型关联（Windows）</div>
-          <p class="modal-desc">勾选要注册为墨笺默认打开程序的类型（含分色墨字图标）；取消勾选则解除注册。点「应用」生效。</p>
-          <p id="register-assoc-loading" class="tb-assoc-loading hidden">正在检测文件关联状态…</p>
-          <div class="tb-assoc-checks">
-            <label class="tb-assoc-check"><input type="checkbox" data-assoc="md"> Markdown（黑）</label>
-            <label class="tb-assoc-check"><input type="checkbox" data-assoc="html"> HTML（灰）</label>
-            <label class="tb-assoc-check"><input type="checkbox" data-assoc="svg"> SVG（蓝）</label>
-            <label class="tb-assoc-check"><input type="checkbox" data-assoc="pdf"> PDF（红）</label>
-            <label class="tb-assoc-check"><input type="checkbox" data-assoc="epub"> EPUB（粉）</label>
-            <label class="tb-assoc-check"><input type="checkbox" data-assoc="json"> JSON（黄）</label>
+      <div class="tb-tab-panel hidden" id="tb-panel-editor">
+        <div class="set-group">
+          <div class="set-group-title">字体与字号</div>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-label">正文字体</div>
+              <div class="set-desc">渲染视图与 HTML 文档的正文用字体；系统没有的字体自动回退到同族字体。</div>
+            </div>
+            <select class="set-select" id="sel-editor-font" aria-label="正文字体"></select>
           </div>
-          <button type="button" id="register-assoc-btn">应用</button>
-          <p id="register-assoc-msg" class="tb-assoc-msg"></p>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-label">正文字号</div>
+              <div class="set-desc">只影响显示，不写进文档；工具栏的缩放按钮仍在此外再乘一个倍率。</div>
+            </div>
+            <select class="set-select" id="sel-editor-size" aria-label="正文字号"></select>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-label">正文行高</div>
+              <div class="set-desc">行与行的距离。改大更松快，改小一屏能看更多。</div>
+            </div>
+            <select class="set-select" id="sel-editor-lh" aria-label="正文行高"></select>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-label">源码字体</div>
+              <div class="set-desc">源码 / 纯文本 / Markdown 分栏右侧所用的等宽字体。</div>
+            </div>
+            <select class="set-select" id="sel-source-font" aria-label="源码字体"></select>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-label">源码字号</div>
+              <div class="set-desc">等宽字通常比正文小一号更整齐，默认 14。</div>
+            </div>
+            <select class="set-select" id="sel-source-size" aria-label="源码字号"></select>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-label">源码行高</div>
+              <div class="set-desc">源码栏的行距，与正文行高分开调。</div>
+            </div>
+            <select class="set-select" id="sel-source-lh" aria-label="源码行高"></select>
+          </div>
+        </div>
+        <div class="set-group">
+          <div class="set-group-title">段落与缩进</div>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-label">段落间距</div>
+              <div class="set-desc">相邻两段之间的距离（相对字号）。Markdown 里段落本就是空行分隔，这里只管显示。</div>
+            </div>
+            <select class="set-select" id="sel-para-spacing" aria-label="段落间距"></select>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-label">Tab 宽度</div>
+              <div class="set-desc">按 Tab 键插入几个空格，也决定已有制表符显示多宽。</div>
+            </div>
+            <select class="set-select" id="sel-tab-size" aria-label="Tab 宽度"></select>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-label">缩进用制表符</div>
+              <div class="set-desc">默认用空格（Markdown 更稳）；开启后 Tab 键插入真正的制表符。</div>
+            </div>
+            <label class="set-switch">
+              <input type="checkbox" id="use-tabs">
+              <span class="set-slider" aria-hidden="true"></span>
+            </label>
+          </div>
+        </div>
+        <div class="set-group">
+          <div class="set-row set-row-last">
+            <div class="set-info">
+              <div class="set-label">恢复默认排版</div>
+              <div class="set-desc">正文字号 16、源码 14、行高 1.7 / 1.6、段距 0.6、Tab 4 空格。不影响缩放与字体选择。</div>
+            </div>
+            <button type="button" id="typeset-reset" class="set-btn">恢复默认</button>
+          </div>
+        </div>
+        <p class="modal-desc">排版只改变屏幕上的显示效果：导出的网页 / 图片 / PDF 会跟随这套设置，但 Markdown 源文本一个字符都不会被改动。</p>
+      </div>
+      <div class="tb-tab-panel hidden" id="tb-panel-file">
+        <div class="set-group">
+          <div class="set-group-title">新建文件</div>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-label">默认编码</div>
+              <div class="set-desc">新建文档另存时用这个编码；打开已有文件时仍按文件自身的编码，选「自动」则优先 UTF-8、失败再试 GBK。</div>
+            </div>
+            <select class="set-select" id="sel-new-encoding" aria-label="新文件默认编码">
+              <option value="">自动</option>
+              <option value="utf-8">UTF-8</option>
+              <option value="gbk">GBK</option>
+              <option value="utf-16le">UTF-16 小端</option>
+              <option value="utf-16be">UTF-16 大端</option>
+            </select>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-label">默认换行符</div>
+              <div class="set-desc">只对没有原文件的新文档生效。跟随系统＝Windows 用 CRLF、macOS / Linux 用 LF。打开已有文件时永远保留它原来的换行符。</div>
+            </div>
+            <select class="set-select" id="sel-new-eol" aria-label="新文件默认换行符">
+              <option value="system">跟随系统</option>
+              <option value="crlf">CRLF（Windows）</option>
+              <option value="lf">LF（Unix）</option>
+              <option value="cr">CR（旧 Mac）</option>
+            </select>
+          </div>
+        </div>
+        <div class="set-group">
+          <div class="set-group-title">文件类型关联（Windows）</div>
+          <div class="tb-assoc-block">
+            <p class="modal-desc">勾选要注册为墨笺默认打开程序的类型（含分色墨字图标）；取消勾选则解除注册。点「应用」生效。</p>
+            <p id="register-assoc-loading" class="tb-assoc-loading hidden">正在检测文件关联状态…</p>
+            <div class="tb-assoc-checks">
+              <label class="tb-assoc-check"><input type="checkbox" data-assoc="md"><span class="assoc-ico" style="--ico-bg:#32353a">墨</span><span class="assoc-name">Markdown</span><span class="assoc-ext">（.md）</span></label>
+              <label class="tb-assoc-check"><input type="checkbox" data-assoc="html"><span class="assoc-ico" style="--ico-bg:#6e747d">墨</span><span class="assoc-name">HTML</span><span class="assoc-ext">（.html / .htm）</span></label>
+              <label class="tb-assoc-check"><input type="checkbox" data-assoc="svg"><span class="assoc-ico" style="--ico-bg:#2e5ea6">墨</span><span class="assoc-name">SVG 矢量图</span><span class="assoc-ext">（.svg）</span></label>
+              <label class="tb-assoc-check"><input type="checkbox" data-assoc="pdf"><span class="assoc-ico" style="--ico-bg:#c13a32">墨</span><span class="assoc-name">PDF 文档</span><span class="assoc-ext">（.pdf）</span></label>
+              <label class="tb-assoc-check"><input type="checkbox" data-assoc="epub"><span class="assoc-ico" style="--ico-bg:#e46a9e">墨</span><span class="assoc-name">EPUB 电子书</span><span class="assoc-ext">（.epub）</span></label>
+              <label class="tb-assoc-check"><input type="checkbox" data-assoc="json"><span class="assoc-ico" style="--ico-bg:#efa62f">墨</span><span class="assoc-name">JSON 数据</span><span class="assoc-ext">（.json）</span></label>
+            </div>
+            <button type="button" id="register-assoc-btn" class="set-btn">应用</button>
+            <p id="register-assoc-msg" class="tb-assoc-msg"></p>
+          </div>
         </div>
       </div>
       <div class="tb-tab-panel hidden" id="tb-panel-other">
-        <div class="tb-assoc-block">
-          <div class="tb-assoc-title">其他设置</div>
-          <label class="checkbox" for="backup-on-close"><input type="checkbox" id="backup-on-close"> 关闭未保存文件时留临时副本</label>
-          <p class="modal-desc">开启后，关闭确认框选「不保存」会在系统临时目录留一份可找回的副本；关闭后则直接丢弃、不生成副本。PDF / EPUB 不产生文本副本。</p>
+        <div class="set-group">
+          <div class="set-group-title">关闭与备份</div>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-label">关闭未保存文件时留临时副本</div>
+              <div class="set-desc">关闭确认框选「不保存」时，在系统临时目录留一份可找回的副本；关掉则直接丢弃。PDF / EPUB 不产生文本副本。</div>
+            </div>
+            <label class="set-switch">
+              <input type="checkbox" id="backup-on-close">
+              <span class="set-slider" aria-hidden="true"></span>
+            </label>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-label">下次启动恢复上次打开的文件</div>
+              <div class="set-desc">关闭时记录当前标签列表与滚动位置，下次启动按原顺序重开；已改名或删除的文件会自动跳过并提示。</div>
+            </div>
+            <label class="set-switch">
+              <input type="checkbox" id="resume-open-tabs">
+              <span class="set-slider" aria-hidden="true"></span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="tb-tab-panel hidden" id="tb-panel-about">
+        <div class="set-group">
+          <div class="set-about-head">
+            <div class="set-about-logo" aria-hidden="true">墨</div>
+            <div class="set-info">
+              <div class="set-label">墨笺 <span class="set-about-ver" id="about-version">—</span></div>
+              <div class="set-desc">本地多格式文档编辑器：Markdown / HTML / PDF / EPUB / JSON / 纯文本。不联网、不上传，文件还在原来的位置。</div>
+            </div>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-label">GitHub 仓库</div>
+              <div class="set-desc">源码、更新日志与问题反馈。</div>
+            </div>
+            <button type="button" class="set-link" id="about-github" data-url="https://github.com/highwindmx/mojian">highwindmx/mojian ↗</button>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-label">许可证</div>
+              <div class="set-desc">GNU General Public License v3.0</div>
+            </div>
+            <button type="button" class="set-link" id="about-license" data-url="https://github.com/highwindmx/mojian/blob/main/LICENSE">查看全文 ↗</button>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-label">技术栈</div>
+              <div class="set-desc">Tauri 2 · Rust · 原生 HTML/CSS/JS（零构建，前端编译期嵌入 exe）</div>
+            </div>
+          </div>
         </div>
       </div>
       </div>
@@ -644,6 +823,7 @@
   <script src="cm6-adapter.js"></script>
   <!-- 文档对比纯逻辑（按行 Myers 差分；零 DOM，可 node 单测） -->
   <script src="diff.js"></script>
+  <script src="pretty-html.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

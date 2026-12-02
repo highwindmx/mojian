@@ -63,12 +63,16 @@
   window.__CM6_ACTIVE__ = true;
   window.__CM6_VIEW__ = cmView;
 
-  // 纯文本不套 Markdown 语言：否则「空行 + Tab/4 空格缩进」会被当成缩进代码块，
-  // 命中 T.monospace 的红色。app.js 在打开/切标签时按 currentFile.kind 发事件。
+  // 按文件类型切语言：纯文本不套 Markdown（否则「空行 + Tab/4 空格缩进」会被当成缩进代码块，
+  // 命中 T.monospace 的红色）；JSON 也不套 Markdown（根数组的 [ ... ] 会被解析成链接，
+  // 整段渲染成蓝字加下划线），改用真正的 JSON 语法。app.js 在打开/切标签时按 currentFile.kind 发事件。
   document.addEventListener("mojian:filekind", function (e) {
     if (!cmView) return;
     var kind = (e.detail && e.detail.kind) || "markdown";
-    var ext = kind === "text" ? CM.plainLanguage : CM.markdownLanguage;
+    var ext;
+    if (kind === "json") ext = CM.jsonLanguage || CM.plainLanguage;
+    else if (kind === "text") ext = CM.plainLanguage;
+    else ext = CM.markdownLanguage;
     cmView.dispatch({ effects: CM.langCompartment.reconfigure(ext) });
   });
 

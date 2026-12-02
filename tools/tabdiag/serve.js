@@ -52,6 +52,18 @@ const FILES = {
     content: "# 代码高亮测试\n\n```js\nconst x = 42;\nfunction greet(n) { return \"hi \" + n; }\n```\n\n```python\ndef foo(x):\n    return x + 1\n```\n\n普通段落。\n",
     encoding: "utf-8", bom: "", line_ending: "lf", read_only: false,
   },
+  // HTML 缩进美化：嵌套块级 + 行内混排 + ul/li，验证换行缩进与「行内不拆行」
+  "D:/文档/结构.html": {
+    path: "D:/文档/结构.html", kind: "html",
+    content: "<!DOCTYPE html><html><head><meta charset=\"UTF-8\"><title>结构</title></head><body><div class=\"wrap\"><h1>标题</h1><p>段落<strong>加粗</strong>结尾</p><ul><li>一</li><li>二</li></ul></div></body></html>",
+    encoding: "utf-8", bom: "", line_ending: "lf", read_only: false,
+  },
+  // 查找栏：中英文混排，便于验证计数 / 正则 / 全字匹配
+  "D:/文档/查找.md": {
+    path: "D:/文档/查找.md", kind: "markdown",
+    content: "# 查找测试\n\n甲文档里的甲与乙。\n\n另一段：甲再次出现，还有 test 和 testing。\n",
+    encoding: "utf-8", bom: "", line_ending: "lf", read_only: false,
+  },
   // 未保存副本：启动时按 manifest 自动恢复到「甲.md」标签
   "D:/Temp/mojian/unsaved/甲-123456.md": {
     path: "D:/Temp/mojian/unsaved/甲-123456.md", kind: "markdown",
@@ -143,6 +155,10 @@ function buildPage(mode) {
     : mode === "jsonc" ? ["D:/文档/注释.json"]
     : mode === "mdsavejson" ? [OPEN_TABS[0]]
     : mode === "codehl" ? ["D:/文档/代码.md"]
+    : mode === "prettyhtml" ? ["D:/文档/结构.html"]
+    : mode === "findv2" ? ["D:/文档/查找.md"]
+    : mode === "statusbar" ? ["D:/文档/甲.md"]
+    : mode === "pasteimage" ? ["D:/文档/甲.md"]
     : mode === "compare" ? ["D:/文档/旧甲.txt", "D:/文档/新甲.txt", "D:/文档/旧版.md", "D:/文档/新版.md"]
     : OPEN_TABS;
 
@@ -228,9 +244,11 @@ function buildPage(mode) {
             { name: " deeper.md", path: args.dir + "/deeper.md", is_dir: false }
           ]);
         }
-        if (cmd === "get_file_association_state") return Promise.resolve({});
+        if (cmd === "get_file_association_state") return Promise.resolve(window.MODE === "shot" ? ["md", "svg", "json"] : {});
         if (cmd === "load_signatures") return Promise.resolve("[]");
         if (cmd === "get_app_version") return Promise.resolve("1.0.8");
+        // 排版场景：谎报 Windows，用来验证「新文件行尾跟随系统」落到 CRLF
+        if (cmd === "get_platform") return Promise.resolve("windows");
         if (cmd === "open_containing_folder") return Promise.resolve(null);
         if (cmd === "open_new_instance") return Promise.resolve(null);
         return Promise.resolve(null);
@@ -248,6 +266,7 @@ function buildPage(mode) {
           return Promise.resolve(window.__SAVE_DIALOGS__ === 1 ? "D:/文档/转码目标.txt" : "D:/文档/默认另存.txt");
         }
         if (window.MODE === "mdsavejson") return Promise.resolve("D:/文档/草稿.json");
+        if (window.MODE === "typeset") return Promise.resolve("D:/文档/排版新建.md");
         return Promise.resolve(null);
       },
       message: function () { return Promise.resolve(null); },
@@ -275,6 +294,7 @@ ${mode === "pdf" ? PDF_STUB : ""}
 <script src="vendor/cm6.min.js"></script>
 <script src="cm6-adapter.js"></script>
 <script src="diff.js"></script>
+<script src="pretty-html.js"></script>
 <script src="app.js"></script>
 <script>
 (function () {
@@ -479,6 +499,14 @@ ${mode === "pdf" ? PDF_STUB : ""}
       document.querySelector('#tb-tabs .tb-tab[data-tab="other"]').click(); await wait(150);
       S.otherShown = !$("tb-panel-other").classList.contains("hidden");
       S.backupDefault = $("backup-on-close").checked;
+      // 设置项改成 zpad 风格后：卡片分组 + 每行右侧开关（原生 checkbox 被隐藏）
+      var sw = document.querySelector("#tb-panel-other .set-switch .set-slider");
+      S.otherCardStyled = !!sw && getComputedStyle(sw).borderRadius !== "0px";
+      // 关于页：版本号来自 get_app_version（mock 1.0.8），GitHub 链接按钮带 data-url
+      document.querySelector('#tb-tabs .tb-tab[data-tab="about"]').click(); await wait(250);
+      S.aboutShown = !$("tb-panel-about").classList.contains("hidden");
+      S.aboutVersion = $("about-version").textContent;
+      S.aboutLinks = document.querySelectorAll("#tb-panel-about [data-url]").length;
 
       // 默认开启：脏标签关闭提示应说明会留副本，按钮文案简化为「不保存 / 保存」
       clickTab(0); await wait(350);
@@ -522,7 +550,10 @@ ${mode === "pdf" ? PDF_STUB : ""}
         layoutOk: R.layoutOk,
         topRenamed: S.topBtn === "设置",
         hintRemoved: S.hintGone === true,
-        otherTabAdded: S.tabs.length === 3 && S.tabs.indexOf("other") >= 0,
+        tabsFive: S.tabs.length === 5 && S.tabs.indexOf("editor") >= 0 &&
+          S.tabs.indexOf("file") >= 0 && S.tabs.indexOf("other") >= 0 && S.tabs.indexOf("about") >= 0,
+        otherCardStyled: S.otherCardStyled === true,
+        aboutPage: S.aboutShown === true && /1\.0\.8/.test(S.aboutVersion) && S.aboutLinks === 2,
         settingsOpened: R.settingsOpen === true,
         modalScrollIsolated: S.cardNoScroll === true && S.bodyOverscroll === true && S.pageStaysTop === true,
         otherPanelShown: S.otherShown === true,
@@ -537,6 +568,116 @@ ${mode === "pdf" ? PDF_STUB : ""}
         noJsErrors: (window.__PAGE_ERRORS__ || []).length === 0
       };
       document.documentElement.setAttribute("data-diag", JSON.stringify(S));
+      return;
+    }
+
+    if (MODE === "typeset") {
+      var TS = { checks: {}, detail: {} };
+      function optCount(id) { var el = $(id); return el ? el.options.length : 0; }
+      function setSel(id, v) {
+        var el = $(id);
+        el.value = String(v);
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      function tabKey(target) {
+        target.dispatchEvent(new KeyboardEvent("keydown", {
+          key: "Tab", bubbles: true, cancelable: true
+        }));
+      }
+      var ed = $("editor");
+      // 默认激活的是 3 号 HTML 标签；先切到 1 号 Markdown，行号条与段落才有东西可断言
+      clickTab(0); await wait(450);
+      $("toolbar-settings-btn").click(); await wait(220);
+      document.querySelector('#tb-tabs .tb-tab[data-tab="editor"]').click(); await wait(180);
+      TS.checks.editorPanelShown = !$("tb-panel-editor").classList.contains("hidden");
+      TS.detail.optCounts = { body: optCount("sel-editor-font"), mono: optCount("sel-source-font"),
+        size: optCount("sel-editor-size"), tab: optCount("sel-tab-size") };
+      TS.checks.selectsFilled = optCount("sel-editor-font") === 7 && optCount("sel-source-font") === 6 &&
+        optCount("sel-editor-size") === 13 && optCount("sel-tab-size") === 3;
+      TS.checks.defaultsSelected = $("sel-editor-size").value === "16" && $("sel-editor-lh").value === "1.7" &&
+        $("sel-tab-size").value === "4" && $("use-tabs").checked === false;
+
+      // 1) 正文字号 20：编辑区字号与行号条高度都要跟着变
+      setSel("sel-editor-size", 20); await wait(200);
+      TS.detail.fontSize = getComputedStyle(ed).fontSize;
+      TS.checks.fontSizeApplied = getComputedStyle(ed).fontSize === "20px";
+      var chip = document.querySelector("#editor-gutter .editor-gutter-line");
+      TS.detail.chipH = chip ? chip.style.height : null;
+      TS.checks.gutterFollows = !!chip && chip.style.height === "34px";   // 20 × 1.7
+
+      // 2) 行高 2.0 → 40px
+      setSel("sel-editor-lh", 2); await wait(180);
+      TS.detail.lineHeight = getComputedStyle(ed).lineHeight;
+      TS.checks.lineHeightApplied = getComputedStyle(ed).lineHeight === "40px";
+
+      // 3) 段距 1.0 → 段落上下各 20px
+      setSel("sel-para-spacing", 1); await wait(150);
+      var p0 = ed.querySelector("p");
+      TS.detail.paraMargin = p0 ? getComputedStyle(p0).marginTop : null;
+      TS.checks.paraSpacingApplied = !!p0 && getComputedStyle(p0).marginTop === "20px";
+
+      // 4) 字体换成微软雅黑
+      setSel("sel-editor-font", "yahei"); await wait(150);
+      TS.detail.fontFamily = getComputedStyle(ed).fontFamily;
+      TS.checks.fontApplied = /Microsoft YaHei/i.test(getComputedStyle(ed).fontFamily);
+
+      // 5) Tab 宽度 2 → 源码栏插 2 空格；再开「用制表符」→ 插 \t
+      setSel("sel-tab-size", 2); await wait(150);
+      var sv = $("source-view");
+      sv.focus(); sv.value = "x"; sv.setSelectionRange(1, 1);
+      tabKey(sv); await wait(80);
+      TS.detail.tabTwo = JSON.stringify(sv.value);
+      TS.checks.tabWidthApplied = sv.value === "x  ";
+      $("use-tabs").checked = true;
+      $("use-tabs").dispatchEvent(new Event("change", { bubbles: true }));
+      await wait(150);
+      sv.value = "y"; sv.setSelectionRange(1, 1);
+      tabKey(sv); await wait(80);
+      TS.detail.tabRaw = JSON.stringify(sv.value);
+      TS.checks.useTabsApplied = sv.value === "y\\t";
+
+      // 6) 恢复默认：字号回 16、行高 16×1.7=27.2、Tab 回 4
+      $("typeset-reset").click(); await wait(250);
+      TS.detail.afterReset = { size: getComputedStyle(ed).fontSize, lh: getComputedStyle(ed).lineHeight };
+      TS.checks.resetRestores = getComputedStyle(ed).fontSize === "16px" &&
+        getComputedStyle(ed).lineHeight === "27.2px" && $("sel-tab-size").value === "4";
+
+      // 7) 文件页：文件关联已并入，原来的独立 Tab 不存在
+      document.querySelector('#tb-tabs .tb-tab[data-tab="file"]').click(); await wait(150);
+      TS.checks.filePanelShown = !$("tb-panel-file").classList.contains("hidden");
+      TS.checks.assocMergedIntoFile = !!document.querySelector("#tb-panel-file .tb-assoc-block") &&
+        !$("tb-panel-assoc");
+      TS.checks.newFileDefaultsShown = $("sel-new-encoding").value === "" && $("sel-new-eol").value === "system";
+
+      // 8) 新建 Markdown 另存：没有原文件，行尾应按「跟随系统」写成 CRLF（mock 平台=windows）
+      document.querySelector("#toolbar-settings [data-close]").click(); await wait(250);
+      document.querySelector('[data-action="new"]').click(); await wait(250);
+      $("new-md").click(); await wait(400);
+      ed.innerHTML = "<p>排版新建</p>";
+      ed.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: "排" }));
+      await wait(200);
+      var savesBefore = window.__SAVES__.length;
+      document.querySelector('[data-action="save"]').click(); await wait(500);
+      var lastSave = window.__SAVES__[savesBefore];
+      TS.detail.savedEol = lastSave ? lastSave.lineEnding : null;
+      TS.checks.newFileEolFollowsSystem = !!lastSave && lastSave.lineEnding === "crlf";
+
+      TS.assert = TS.checks;
+      document.documentElement.setAttribute("data-diag", JSON.stringify(TS));
+      return;
+    }
+
+    // 截图用：停在「设置 → 编辑器」页，配合 --screenshot 看版式（不做断言）
+    // 想截别的页就在 URL 上加 &tab=file / &tab=other / &tab=about
+    if (MODE === "shot") {
+      var wantTab = (location.search.match(/[?&]tab=(\\w+)/) || [])[1] || "editor";
+      clickTab(0); await wait(450);
+      $("toolbar-settings-btn").click(); await wait(250);
+      var st = document.querySelector('#tb-tabs .tb-tab[data-tab="' + wantTab + '"]');
+      if (st) st.click();
+      await wait(300);
+      R.shot = { tab: wantTab, tabs: tabEls().length };
+      document.documentElement.setAttribute("data-diag", JSON.stringify(R));
       return;
     }
 
@@ -1480,6 +1621,150 @@ ${mode === "pdf" ? PDF_STUB : ""}
       WN.checks.collapsedOnNarrow = wn.classList.contains("hidden");
       WN.detail.width = window.innerWidth;
       document.documentElement.setAttribute("data-diag", JSON.stringify(WN));
+      return;
+    }
+
+    // 查找替换栏：VS Code 式两行布局 + 计数 + Aa / ab / .* 三个开关
+    if (MODE === "findv2") {
+      var F2 = { checks: {}, detail: {} };
+      await wait(500);
+      var fbtn = document.querySelector('#toolbar [data-action="find"]');
+      if (fbtn) { fbtn.click(); await wait(300); }
+      var bar = $("find-bar");
+      F2.detail.open = !!bar && !bar.classList.contains("hidden");
+      F2.detail.rows = bar ? bar.querySelectorAll(".fb-row").length : 0;
+      F2.detail.toggles = bar ? bar.querySelectorAll(".fb-toggle").length : 0;
+      F2.detail.hasReplaceRow = !!document.querySelector("#find-bar .fb-row-replace");
+      var fi = $("find-input");
+      function typeFind(v) { fi.value = v; fi.dispatchEvent(new Event("input", { bubbles: true })); }
+      typeFind("甲");
+      await wait(450);
+      F2.detail.countPlain = $("find-count").textContent;
+      // 全字匹配：test 在 "test 和 testing" 里只应命中 1 处；关掉 ab 应是 2 处
+      typeFind("test");
+      await wait(450);
+      F2.detail.countTestWordOff = $("find-count").textContent;
+      $("find-word").click();
+      await wait(450);
+      F2.detail.countTestWordOn = $("find-count").textContent;
+      F2.detail.wordPressed = $("find-word").getAttribute("aria-pressed");
+      $("find-word").click(); await wait(120);
+      // 正则：甲|乙 命中 甲(3) + 乙(1) = 4
+      $("find-regex").click();
+      typeFind("甲|乙");
+      await wait(450);
+      F2.detail.countRegex = $("find-count").textContent;
+      $("find-regex").click(); await wait(100);
+      // 无结果
+      typeFind("绝对不存在的词zzz");
+      await wait(450);
+      F2.detail.countNone = $("find-count").textContent;
+      // 非法正则：不抛错，只提示
+      $("find-regex").click();
+      typeFind("([a-z");
+      await wait(450);
+      F2.detail.countBadRegex = $("find-count").textContent;
+      F2.checks.barOpen = F2.detail.open === true;
+      F2.checks.twoRows = F2.detail.rows === 2 && F2.detail.hasReplaceRow === true;
+      F2.checks.threeToggles = F2.detail.toggles === 3;
+      F2.checks.countPlain = F2.detail.countPlain === "1 / 3";
+      F2.checks.wordMatch = F2.detail.countTestWordOff === "1 / 2" && F2.detail.countTestWordOn === "1 / 1"
+        && F2.detail.wordPressed === "true";
+      F2.checks.regexCount = F2.detail.countRegex === "1 / 4";
+      F2.checks.noResult = F2.detail.countNone === "无结果";
+      F2.checks.badRegex = F2.detail.countBadRegex === "正则无效";
+      F2.checks.noJsErrors = (window.__PAGE_ERRORS__ || []).length === 0;
+      document.documentElement.setAttribute("data-diag", JSON.stringify(F2));
+      return;
+    }
+
+    // 状态栏：保存状态与文件地址合并 + 顶栏右侧组
+    if (MODE === "statusbar") {
+      var SB = { checks: {}, detail: {} };
+      await wait(600);
+      var fstate = $("file-state");
+      SB.detail.initial = fstate ? fstate.textContent : "(no el)";
+      SB.detail.initialClass = fstate ? fstate.className : "";
+      var ed0 = $("editor");
+      ed0.innerHTML += "<p>改动一行以弄脏文档</p>";
+      ed0.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: "x" }));
+      await wait(300);
+      SB.detail.dirty = fstate.textContent;
+      SB.detail.dirtyClass = fstate.className;
+      var saveBtn = document.querySelector('#toolbar [data-action="save"]');
+      if (saveBtn) { saveBtn.click(); await wait(800); }
+      SB.detail.afterSave = fstate.textContent;
+      SB.detail.statusText = $("status").textContent;
+      var right = document.querySelector(".app-header .header-right");
+      SB.detail.rightHas = right ? {
+        workdir: !!right.querySelector("#workdir-toggle"),
+        settings: !!right.querySelector("#toolbar-settings-btn")
+      } : null;
+      var rightBox = right ? right.getBoundingClientRect() : null;
+      var leftBox = document.querySelector(".app-header .header-left").getBoundingClientRect();
+      SB.detail.rightOffset = rightBox ? Math.round(rightBox.right) : 0;
+      SB.detail.headerWidth = Math.round(document.querySelector(".app-header").getBoundingClientRect().right);
+      SB.checks.showInitial = /已保存|未保存/.test(SB.detail.initial);
+      SB.checks.dirtyMark = SB.detail.dirty === "未保存" && String(SB.detail.dirtyClass).indexOf("dirty") >= 0;
+      SB.checks.savedAfter = SB.detail.afterSave === "已保存";
+      SB.checks.noPathDup = SB.detail.statusText.indexOf("已保存") < 0 && SB.detail.statusText.indexOf("D:/文档") < 0;
+      SB.checks.rightGroup = !!(SB.detail.rightHas && SB.detail.rightHas.workdir && SB.detail.rightHas.settings);
+      SB.checks.rightAligned = !!(rightBox && leftBox) && (SB.detail.headerWidth - SB.detail.rightOffset <= 20)
+        && (rightBox.left > leftBox.right);
+      SB.checks.noJsErrors = (window.__PAGE_ERRORS__ || []).length === 0;
+      document.documentElement.setAttribute("data-diag", JSON.stringify(SB));
+      return;
+    }
+
+    // HTML 源码缩进美化：嵌套块级换行、行内不拆行、style 原样保留
+    if (MODE === "prettyhtml") {
+      var PH = { checks: {}, detail: {} };
+      await wait(500);
+      var srcBtn = document.querySelector('#toolbar [data-action="source"]');
+      if (srcBtn) { srcBtn.click(); await wait(600); }
+      var pv = $("source-view").value;
+      PH.detail.loaded = !!window.MojianPrettyHtml;
+      PH.detail.sample = window.MojianPrettyHtml
+        ? window.MojianPrettyHtml.prettyHtml('<div class="x"><p>a</p><ul><li>b</li></ul></div>')
+        : null;
+      PH.detail.lines = pv.split("\\n");
+      PH.detail.count = PH.detail.lines.length;
+      var pvText = pv;
+      PH.checks.indented = PH.detail.count >= 8;
+      PH.checks.divOpened = pvText.indexOf('<div class="wrap">') >= 0;
+      PH.checks.headIndented = pvText.indexOf('  <h1>标题</h1>') >= 0;
+      PH.checks.inlineKept = pvText.indexOf('<p>段落<strong>加粗</strong>结尾</p>') >= 0;
+      PH.checks.liIndented = pvText.indexOf('    <li>一</li>') >= 0;
+      PH.checks.closed = pvText.indexOf("</div>") >= 0 && pvText.split("</ul>").length === 2;
+      PH.checks.noJsErrors = (window.__PAGE_ERRORS__ || []).length === 0;
+      document.documentElement.setAttribute("data-diag", JSON.stringify(PH));
+      return;
+    }
+
+    // 直接粘贴图片：剪贴板里的位图转 data URL 插入编辑器
+    if (MODE === "pasteimage") {
+      var PI = { checks: {}, detail: {} };
+      await wait(500);
+      var edP = $("editor");
+      edP.focus();
+      var b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+      var raw = atob(b64);
+      var bytes = new Uint8Array(raw.length);
+      for (var bi = 0; bi < raw.length; bi++) bytes[bi] = raw.charCodeAt(bi);
+      var file = new File([bytes], "paste.png", { type: "image/png" });
+      var dt = new DataTransfer();
+      dt.items.add(file);
+      var pev = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt });
+      edP.dispatchEvent(pev);
+      await wait(800);
+      var imgs = edP.querySelectorAll("img");
+      PI.detail.imgCount = imgs.length;
+      PI.detail.src = imgs[0] ? String(imgs[0].getAttribute("src")).slice(0, 32) : "";
+      PI.checks.clipboardSupported = !!(dt && dt.items && dt.items.length === 1);
+      PI.checks.inserted = imgs.length === 1
+        && String(imgs[0].getAttribute("src")).indexOf("data:image/png;base64,") === 0;
+      PI.checks.noJsErrors = (window.__PAGE_ERRORS__ || []).length === 0;
+      document.documentElement.setAttribute("data-diag", JSON.stringify(PI));
       return;
     }
 

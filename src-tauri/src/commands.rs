@@ -524,6 +524,49 @@ pub fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+/// 返回宿主平台标识：`windows` / `macos` / `linux`。
+/// 前端用它决定「新文件默认行尾」跟随系统时的取值（Windows→CRLF，其余→LF）。
+/// 不用 navigator.platform 判断：WebView 里的该值在部分版本上不可靠，且伪装 UA 会影响它。
+#[tauri::command]
+pub fn get_platform() -> String {
+    if cfg!(target_os = "windows") {
+        "windows".to_string()
+    } else if cfg!(target_os = "macos") {
+        "macos".to_string()
+    } else {
+        "linux".to_string()
+    }
+}
+
+/// 用系统默认浏览器打开外部链接（设置 → 关于里的 GitHub / 许可证）。
+/// 只放行 http(s)：这个参数来自前端，绝不能变成任意命令执行的入口。
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    use std::process::Command;
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return Err("只支持 http / https 链接".to_string());
+    }
+    if cfg!(target_os = "windows") {
+        // rundll32 直接调系统 URL 处理器：不弹控制台窗口，也不经过 cmd 解析
+        Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &url])
+            .spawn()
+            .map_err(|e| format!("打开浏览器失败：{e}"))?;
+    } else if cfg!(target_os = "macos") {
+        Command::new("open")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| format!("打开浏览器失败：{e}"))?;
+    } else {
+        Command::new("xdg-open")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| format!("打开浏览器失败：{e}"))?;
+    }
+    Ok(())
+}
+
 /// 在系统文件管理器中打开文件所在位置。
 /// Windows: explorer /select,"<path>"（高亮选中该文件）；
 /// macOS: open -R <path>；Linux: xdg-open <目录>。

@@ -13,6 +13,16 @@
     /* 正文字号由「缩小/放大」按钮调整；只影响文字，不改卡片宽度与界面布局 */
     --editor-font-size: 16px;
     --source-font-size: 14px;
+    /* 排版设置（设置 → 编辑器）写在这里，applyTypography() 会覆盖它们。
+       有默认值是为了「配置还没读出来」的那一瞬间也不跳版。 */
+    --editor-line-height: 1.7;
+    --source-line-height: 1.6;
+    --para-spacing: 0.6em;          /* 段落间距，按正文字号的 em 计 */
+    --tab-size: 4;                  /* Tab 宽度：既影响插入内容，也影响已有制表符的显示宽度 */
+    --editor-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+      "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+    --source-font-family: Consolas, Menlo, Monaco, "Courier New", monospace;
+    --editor-gutter-font-size: 12px;
   }
 
   /* 统一隐藏：任何带 .hidden 的元素一律隐藏（覆盖 .toolbar/.pdf-root 等的 display:flex）。
@@ -75,6 +85,10 @@
     gap: 8px 12px;
   }
 
+  /* 右侧组：目录 / 设置等全局入口固定贴右（margin-left:auto 兜底，
+     窄窗口换行时也不会跑到左边） */
+  .app-header .header-right { margin-left: auto; }
+
   /* 未保存修改角标：文档有改动时显示在「保存」按钮右上角（与窗口标题 ● 前缀同步兜底） */
   .toolbar button .dirty-dot {
     position: absolute;
@@ -129,7 +143,8 @@
     min-height: 28px;
   }
 
-  /* 状态栏左侧：当前文件路径（常驻，与右侧实时信息并存） */
+  /* 状态栏左侧：当前文件路径（常驻，与右侧实时信息并存）
+     与 .file-state 紧挨成「路径 · 已保存」；空间不足时只压缩路径（省略号），状态不折行 */
   .status-bar .file-path {
     font-size: 12px;
     color: var(--color-muted);
@@ -137,7 +152,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
-    flex: 1 1 auto;
+    flex: 0 1 auto;
   }
 
   /* 状态栏右侧：字数 / 编码 / 光标 / 临时消息 */
@@ -145,7 +160,23 @@
     flex-shrink: 0;
     white-space: nowrap;
     text-align: right;
+    margin-left: auto;   /* 把统计推到最右，左侧只剩「路径 · 已保存」 */
   }
+
+  /* 状态栏保存状态：紧跟在文件地址后面，与地址合成一段可读的「路径 · 已保存」 */
+  .status-bar .file-state {
+    flex: 0 0 auto;
+    font-size: 12px;
+    white-space: nowrap;
+    user-select: none;
+  }
+  .status-bar .file-state:not(:empty)::before {
+    content: "·";
+    margin: 0 6px;
+    color: var(--color-border-strong);
+  }
+  .status-bar .file-state.saved { color: #15803d; }
+  .status-bar .file-state.dirty { color: #b45309; font-weight: 600; }
 
   .status-bar #status.status-error { color: #dc2626; }
 
@@ -606,14 +637,81 @@
   /* ============================ 工具栏自定义弹窗 ============================ */
   .tb-assoc-block {
     margin-top: 0;
-    padding-top: 0;
+    padding: 2px 14px 14px;   /* 跟 设置卡片 同款内边距（已并入「文件」页） */
     border-top: none;
   }
   .tb-assoc-title { font-weight: 600; margin-bottom: 6px; }
   .tb-assoc-block button { margin-top: 4px; }
-  .tb-assoc-checks { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px; }
-  .tb-assoc-check { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; cursor: pointer; }
-  .tb-assoc-check input { width: 16px; height: 16px; cursor: pointer; }
+  .tb-assoc-checks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin-top: 8px; }
+  /* 必须带 #toolbar-settings 提高优先级：全局的 .modal-card label 是 display:block + margin:12px 0 6px，
+     优先级 (0,1,1) 高过 .tb-assoc-check (0,1,0)，否则 flex 会被覆盖、勾选框退回行内基线对齐（看起来偏高）。 */
+  #toolbar-settings .tb-assoc-check {
+    display: flex;
+    align-items: baseline;      /* 名称与扩展名共用一条基线，避免两种字号各自居中产生高低差 */
+    gap: 8px;
+    margin: 0;
+    padding: 1px 8px;
+    font-size: 13px;
+    line-height: 1.3;
+    border-radius: 7px;
+    cursor: pointer;
+    min-width: 0;
+  }
+  /* 勾选框与图标不参与基线对齐，在整行里垂直居中 */
+  #toolbar-settings .tb-assoc-check input,
+  #toolbar-settings .tb-assoc-check .assoc-ico { align-self: center; }
+  #toolbar-settings .tb-assoc-check:hover { background: var(--color-primary-soft); }
+  /* 自绘复选框：原生 checkbox 的字形在 WebView 里不随 flex 居中，appearance:none 后就是普通盒子，对齐完全可控。
+     尺寸与 .assoc-ico 统一为 16px（两个相邻方块尺寸不一致时边缘会对不齐）；
+     top:1px 是光学补偿：13px 文字的字形墨迹中心比行盒中心低约 1px */
+  #toolbar-settings .tb-assoc-check input {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    margin: 0;
+    border: 1.5px solid var(--color-border-strong);
+    border-radius: 4px;
+    background: var(--color-surface);
+    cursor: pointer;
+    position: relative;
+    top: 1px;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  /* 选中态的对勾用 SVG 背景 + background-position: center 居中。
+     不用「4×8 方块加右边框下边框再 rotate(45deg)」的老写法：旋转后墨迹包围盒中心会相对元素盒子偏移，
+     只能靠 left/top 手工凑，换个尺寸就偏（实测偏差 1.5px）。背景居中不依赖任何魔数。 */
+  #toolbar-settings .tb-assoc-check input:checked {
+    border-color: var(--color-primary);
+    background-color: var(--color-primary);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.3l2.8 2.7L12 5' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 12px 12px;
+  }
+  /* 复刻注册表 DefaultIcon 的分色墨字图标：圆角方块 + 白色宋体「墨」
+     top:1px 与勾选框保持同一光学补偿，二者仍然互相齐平 */
+  .assoc-ico {
+    width: 16px;
+    height: 16px;
+    position: relative;
+    top: 1px;
+    border-radius: 3.5px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--ico-bg, #6b7280);
+    color: #f6f4ec;
+    font-family: "Noto Serif SC", "Source Han Serif SC", SimSun, serif;
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1;
+    user-select: none;
+  }
+  .assoc-name { flex-shrink: 0; }
+  .assoc-ext { color: var(--color-muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tb-assoc-loading { margin: 2px 0 4px; font-size: 13px; color: var(--color-muted); }
   .tb-assoc-loading::before { content: "◐ "; }
   .tb-assoc-checks.loading { opacity: 0.5; pointer-events: none; }
@@ -625,7 +723,7 @@
   #toolbar-settings.wide .modal-card { width: 640px; }
   .tb-word {
     display: grid;
-    grid-template-columns: 1fr auto 1.25fr;
+    grid-template-columns: 1fr auto 1fr;   /* 左右两栏等宽 */
     gap: 10px;
     align-items: stretch;
   }
@@ -671,7 +769,7 @@
   #toolbar-settings .modal-card { overflow: hidden; }
   .tb-scroll-body {
     overflow-y: auto;
-    max-height: calc(88vh - 110px);
+    height: calc(88vh - 110px);   /* 固定高度：切换 Tab 只换内容不换弹窗高度 */
     margin: 0 -8px;
     padding: 0 8px;
     overscroll-behavior: contain;  /* 滚到底不把滚动链传给主界面 */
@@ -710,6 +808,134 @@
     font-weight: 600;
   }
   .tb-tab-panel.hidden { display: none; }
+
+  /* ============================ 设置项（其他 / 关于） ============================ */
+  /* 参照 zpad：分组圆角卡片，每行「标题 + 灰色说明 + 右侧控件」，行间细分隔线 */
+  .set-group {
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    background: var(--color-surface);
+    overflow: hidden;
+    margin-bottom: 14px;
+  }
+  .set-group:last-child { margin-bottom: 0; }
+  .set-group-title {
+    font-size: 12px;
+    color: var(--color-muted);
+    padding: 10px 14px 2px;
+    user-select: none;
+  }
+  .set-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 14px;
+    border-top: 1px solid var(--color-border);
+  }
+  .set-group-title + .set-row { border-top: none; }
+  .set-info { flex: 1; min-width: 0; }
+  .set-label { font-size: 13px; font-weight: 500; color: var(--color-text); }
+  .set-desc {
+    font-size: 12px;
+    color: var(--color-muted);
+    margin-top: 3px;
+    line-height: 1.55;
+  }
+  /* 设置行右侧的下拉：固定宽度，避免中文标签长短把控件推来推去 */
+  .set-select {
+    flex: 0 0 auto;
+    width: 132px;
+    padding: 5px 8px;
+    font-size: 12px;
+    font-family: inherit;
+    color: var(--color-text);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border-strong);
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .set-select:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+  .set-row-last { border-top: none; }
+  .set-btn {
+    flex: 0 0 auto;
+    padding: 6px 14px;
+    font-size: 12px;
+    font-family: inherit;
+    color: var(--color-text);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border-strong);
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .set-btn:hover { border-color: var(--color-primary); color: var(--color-primary); }
+
+  /* 开关：隐藏原生 checkbox，用滑动胶囊代替（zpad 同款观感） */
+  .set-switch { flex: 0 0 auto; cursor: pointer; line-height: 0; }
+  .set-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .set-slider {
+    display: inline-block;
+    position: relative;
+    width: 38px;
+    height: 22px;
+    border-radius: 11px;
+    background: var(--color-border-strong);
+    transition: background 0.16s ease;
+  }
+  .set-slider::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+    transition: transform 0.16s ease;
+  }
+  .set-switch input:checked + .set-slider { background: var(--color-primary); }
+  .set-switch input:checked + .set-slider::after { transform: translateX(16px); }
+  .set-switch input:focus-visible + .set-slider {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+  .set-switch input:disabled + .set-slider { opacity: 0.45; cursor: not-allowed; }
+
+  /* 关于页：图标 + 名称版本 + 说明 与右侧操作按钮 */
+  .set-about-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px;
+  }
+  .set-about-logo {
+    flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
+    border-radius: 11px;
+    background: linear-gradient(135deg, #1f2937, #4b5563);
+    color: #fff;
+    font-size: 22px;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+    user-select: none;
+  }
+  .set-about-ver { font-size: 12px; font-weight: 400; color: var(--color-muted); margin-left: 4px; }
+  .set-link {
+    flex: 0 0 auto;
+    appearance: none;
+    padding: 5px 10px;
+    font-size: 12px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 6px;
+    background: var(--color-surface);
+    color: var(--color-primary);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .set-link:hover { background: var(--color-primary-soft); border-color: var(--color-primary); }
+
   .tb-toolbar-reset-row { display: flex; justify-content: flex-end; margin-top: 16px; }
   .tb-toolbar-reset-row button {
     padding: 8px 16px;
@@ -785,8 +1011,10 @@
     box-shadow: none;
     padding: 32px 40px;
     outline: none;
-    line-height: 1.7;
+    line-height: var(--editor-line-height);
     font-size: var(--editor-font-size);
+    font-family: var(--editor-font-family);
+    tab-size: var(--tab-size, 4);
     overflow: hidden;         /* 兜底：内联 SVG 等超宽内容不会逃出白底卡片盖住主界面 */
     /* 关键：使编辑区成为 fixed/absolute 后代的包含块并裁剪到卡片内，
        防止被加载网页里的弹窗/遮罩（position:fixed）脱离编辑区覆盖顶部工具栏与菜单按钮 */
@@ -806,14 +1034,14 @@
     --gutter-width: 24px;
     --gutter-inset: 0px;
     --gutter-pad-x: 2px;
-    --gutter-font-size: 12px;
+    --gutter-font-size: var(--editor-gutter-font-size, 12px);
     width: var(--gutter-width);
     background: var(--color-surface);
     z-index: 3;
     pointer-events: none;
-    font-family: Consolas, Menlo, Monaco, "Courier New", monospace;
+    font-family: var(--source-font-family);
     font-size: var(--gutter-font-size);
-    line-height: 1.6;   /* 与源码侧 line-gutter 一致 */
+    line-height: var(--source-line-height, 1.6);   /* 与源码侧 line-gutter 一致 */
     color: var(--color-muted);
     text-align: right;
   }
@@ -822,7 +1050,7 @@
     position: absolute;
     left: 0;
     right: 0;
-    height: 1.6em;
+    height: 1.6em;        /* 兜底值：paintEditorGutter 会按正文字号×行高写 px */
     padding: 0 var(--gutter-pad-x);
     box-sizing: border-box;
     border-radius: 2px;
@@ -830,6 +1058,7 @@
     text-align: right;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
+    overflow: hidden;
   }
   .editor-gutter-line.changed {
     color: #b45309;
@@ -868,7 +1097,7 @@
   .editor h4 { font-size: 1.1em; line-height: 1.3; margin: 0.8em 0 0.4em; }
   .editor h5 { font-size: 1em;   line-height: 1.3; margin: 0.8em 0 0.4em; }
   .editor h6 { font-size: 0.9em; line-height: 1.3; margin: 0.8em 0 0.4em; }
-  .editor p { margin: 0.6em 0; }
+  .editor p { margin: var(--para-spacing) 0; }
   .editor a { color: var(--color-primary); }
   .editor blockquote {
     border-left: 4px solid var(--color-border-strong);
@@ -1103,14 +1332,14 @@
     box-shadow: var(--shadow);
     padding: 24px 28px 24px 68px;   /* 左侧留出 48px 行号栏 */
     outline: none;
-    line-height: 1.6;
+    line-height: var(--source-line-height);
     font-size: var(--source-font-size);
-    font-family: Consolas, Menlo, Monaco, "Courier New", monospace;
+    font-family: var(--source-font-family);
     color: var(--color-text);
     resize: none;
     box-sizing: border-box;
     white-space: pre-wrap;
-    tab-size: 2;
+    tab-size: var(--tab-size, 4);
     overflow: auto;
     z-index: 2;
   }
@@ -1134,15 +1363,16 @@
   .editor-wrap.split .cm6-host { display: block; }
   .cm6-host .cm-editor {
     height: 100%;
-    font-family: Consolas, Menlo, Monaco, "Courier New", monospace;
+    font-family: var(--source-font-family);
     font-size: var(--source-font-size);
-    line-height: 1.6;
+    line-height: var(--source-line-height);
     background: transparent;
   }
   .cm6-host .cm-editor.cm-focused { outline: none; }
   .cm6-host .cm-scroller {
     font-family: inherit;
-    line-height: 1.6;
+    line-height: var(--source-line-height);
+    tab-size: var(--tab-size, 4);
     padding: 24px 28px 24px 68px;
   }
   .cm6-host .cm-content { padding: 0; }
@@ -1294,11 +1524,11 @@
     border-radius: var(--radius);
     box-shadow: var(--shadow);
     padding: 24px 28px;
-    line-height: 1.6;
-    font-size: 14px;
-    font-family: Consolas, Menlo, Monaco, "Courier New", monospace;
+    line-height: var(--source-line-height);
+    font-size: var(--source-font-size);
+    font-family: var(--source-font-family);
     color: var(--color-text);
-    tab-size: 2;
+    tab-size: var(--tab-size, 4);
     white-space: pre-wrap;
   }
   .source-hl code {
@@ -1617,18 +1847,19 @@
   .merge-empty.hidden { display: none; }
 
   /* ============================ 查找替换浮条 ============================ */
+  /* VS Code 式两行：上行「查找框 + 计数 + Aa/ab/.* + 上下 + 关闭」，下行「替换框 + 替换/全部替换」。
+     整条仍居中贴在标签栏下方，宽度按内容收缩。 */
   .find-bar {
     position: fixed;
     top: 124px; /* 兜底值（工具栏 + 标签栏）；实际打开时由 app.js 按标签栏底边动态定位 */
     left: 0;
     right: 0;
-    width: fit-content;             /* 内容定宽；不要 left:50%+translateX（shrink-to-fit 只剩半屏可用宽，会挤压按钮文字） */
+    width: fit-content;             /* 内容定宽；不要 left:50%+translateX（shrink-to-fit 只剩半屏可用宽） */
     max-width: calc(100vw - 20px);
     margin: 0 auto;
     display: flex;
-    align-items: center;
-    flex-wrap: wrap;                 /* 窄窗口整行换行，而非挤压子项 */
-    gap: 8px;
+    flex-direction: column;         /* 两行上下排列 */
+    gap: 6px;
     padding: 8px 10px;
     background: var(--color-surface);
     border: 1px solid var(--color-border-strong);
@@ -1638,9 +1869,15 @@
     font-size: 13px;
   }
   .find-bar.hidden { display: none; }
+  .fb-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
   .find-bar input[type="text"] {
-    flex: 0 1 150px;                 /* 可收缩：空间不足时先缩输入框 */
-    min-width: 88px;
+    flex: 1 1 220px;                 /* 两行的输入框等宽，随浮条一起收缩 */
+    min-width: 120px;
     padding: 5px 8px;
     border: 1px solid var(--color-border-strong);
     border-radius: 6px;
@@ -1650,29 +1887,66 @@
     color: var(--color-text);
   }
   .find-bar input[type="text"]:focus { border-color: var(--color-primary); }
-  .find-bar label {
+  /* 匹配计数：定宽右对齐，避免数字变化时整行抖动 */
+  .fb-count {
     flex: 0 0 auto;
-    white-space: nowrap;
+    min-width: 52px;
+    text-align: right;
+    font-size: 12px;
     color: var(--color-muted);
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    user-select: none;
   }
+  .fb-count.no-match { color: #b91c1c; }
+  .fb-sep {
+    flex: 0 0 auto;
+    width: 1px;
+    height: 18px;
+    background: var(--color-border);
+    margin: 0 2px;
+  }
+  .fb-spacer { flex: 1 1 auto; }
   .find-bar button {
     flex: 0 0 auto;
     white-space: nowrap;             /* 中文按钮文字绝不折断成竖排 */
-    min-width: 30px;
+    min-width: 28px;
     min-height: 28px;
-    padding: 5px 11px;
-    border: 1px solid var(--color-border-strong);
+    padding: 5px 9px;
+    border: 1px solid transparent;
     border-radius: 6px;
-    background: var(--color-bg);
+    background: transparent;
     color: var(--color-text);
     cursor: pointer;
     font-size: 13px;
+    line-height: 1;
   }
-  .find-bar button:hover { border-color: var(--color-primary); color: var(--color-primary); }
+  .find-bar button:hover { background: var(--color-bg); border-color: var(--color-border-strong); }
+  /* 三个开关按钮（Aa / ab / .*）：按下态用底色区分，一眼看出哪些开着 */
+  .find-bar .fb-toggle {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 12.5px;
+    color: var(--color-muted);
+  }
+  .find-bar .fb-toggle[aria-pressed="true"] {
+    background: var(--color-primary-soft);
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    font-weight: 600;
+  }
+  /* 替换行：按钮用实心/描边区分主次，「全部替换」更重 */
+  .fb-row-replace #find-replace {
+    border-color: var(--color-border-strong);
+    background: var(--color-surface);
+  }
+  .fb-row-replace #find-replace-all {
+    border-color: var(--color-primary);
+    background: var(--color-primary-soft);
+    color: var(--color-primary);
+    font-weight: 600;
+  }
+  .fb-row-replace #find-replace:hover,
+  .fb-row-replace #find-replace-all:hover { border-color: var(--color-primary); color: var(--color-primary); }
 
   /* ============================ 顶部主题下拉 ============================ */
   .app-header .header-select {

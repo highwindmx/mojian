@@ -67,10 +67,22 @@
     theme: "light",        // light | sepia(豆沙绿) | yellow(养眼黄) | dark
     toolbar: null,         // 工具栏自定义布局（按钮顺序/显隐），null=使用默认
     pdfToolbar: null,      // PDF 工具栏自定义布局（同上），null=使用默认
-    defaultEncoding: "",   // ""=自动(UTF-8 优先, GBK 兜底) | "utf-8" | "gbk"
+    defaultEncoding: "",   // ""=自动(UTF-8 优先, GBK 兜底) | "utf-8" | "gbk" | "utf-16le" | "utf-16be"
+    // ---- 排版（设置 → 编辑器）：全部落到 CSS 变量，改完即时生效、不进文档内容 ----
+    editorFontSize: 16,    // 正文字号 px（12–24）
+    sourceFontSize: 14,    // 源码/文本栏字号 px（10–20）
+    editorLineHeight: 1.7, // 正文行高（1.2–2.2，步进 0.1）
+    sourceLineHeight: 1.6, // 源码栏行高（同上范围，单独可调：等宽字体通常更紧凑）
+    paraSpacing: 0.6,      // 段落间距（em，0.2–1.2）
+    editorFontFamily: "",  // ""=系统默认栈（中文友好）；否则是候选字体 ID，见 FONT_CHOICES
+    sourceFontFamily: "",  // ""=系统等宽栈
+    tabSize: 4,            // Tab 宽度 2 / 4 / 8
+    useTabs: false,        // 缩进用制表符（true）还是空格（false）
+    newFileEol: "system",  // 新文件行尾：system(跟随系统) | lf | crlf | cr；打开已有文件始终按文件自身
     sourceSplit: false,    // 源码分栏模式（左渲染右源码）
     toolbarVisible: true,
     backupOnClose: true,   // 关闭未保存文件时是否在系统临时目录留副本（设置 → 其他）
+    resumeTabs: true,      // 下次启动是否恢复上次打开的标签列表（设置 → 其他）
     unsavedBackups: [],    // 未保存副本索引：{ originalPath, backupPath, time, encoding }；启动时自动恢复到原标签
     openTabs: [],          // 上次会话打开的文件（重启后按路径重开；每项 { path, scroll }，scroll 记忆滚动位置；旧版纯字符串数组仍兼容）
     favorites: [],         // 收藏的标签文件（便于重新打开）；每项 { path, title, kind }，按收藏先后排列
@@ -78,6 +90,29 @@
     workdirWidth: 240,     // 工作目录侧栏宽度（px），可在侧栏拖动调整
   };
   let appConfig = Object.assign({}, DEFAULT_CONFIG);
+
+  /* 排版可选字体：WebView 没有枚举系统字体的 API，写死「首选 + 同族回退栈」
+     比逐个 canvas 测宽探测更可靠（探测在缺字体的中文环境下误判率高）。
+     放在配置定义旁边，是因为设置面板在脚本加载期就要用它填下拉。 */
+  const FONT_CHOICES = {
+    body: [
+      { id: "",              label: "系统默认",        stack: "" },
+      { id: "yahei",         label: "微软雅黑",        stack: '"Microsoft YaHei", "PingFang SC", sans-serif' },
+      { id: "dengxian",      label: "等线",            stack: 'DengXian, "Microsoft YaHei", sans-serif' },
+      { id: "simsun",        label: "宋体",            stack: 'SimSun, "Songti SC", serif' },
+      { id: "source-serif",  label: "思源宋体",        stack: '"Source Han Serif SC", "Noto Serif CJK SC", SimSun, serif' },
+      { id: "kaiti",         label: "楷体",            stack: 'KaiTi, "Kaiti SC", serif' },
+      { id: "georgia",       label: "Georgia（英文衬线）", stack: 'Georgia, "Times New Roman", serif' }
+    ],
+    source: [
+      { id: "",              label: "系统等宽",        stack: "" },
+      { id: "consolas",      label: "Consolas",        stack: "Consolas, monospace" },
+      { id: "cascadia",      label: "Cascadia Mono",   stack: '"Cascadia Mono", "Cascadia Code", Consolas, monospace' },
+      { id: "jetbrains",     label: "JetBrains Mono",  stack: '"JetBrains Mono", Consolas, monospace' },
+      { id: "firacode",      label: "Fira Code",       stack: '"Fira Code", Consolas, monospace' },
+      { id: "sourcecode",    label: "Source Code Pro", stack: '"Source Code Pro", Consolas, monospace' }
+    ]
+  };
 
   /* =====================================================================
    * 工具栏定义（数据驱动：支持自定义显隐与拖拽排序）
@@ -531,25 +566,185 @@
   const backupOnCloseCb = document.getElementById("backup-on-close");
   function syncBackupSettingUI() {
     if (backupOnCloseCb) backupOnCloseCb.checked = getConfig().backupOnClose !== false;
+    const resumeCb = document.getElementById("resume-open-tabs");
+    if (resumeCb) resumeCb.checked = getConfig().resumeTabs !== false;
   }
   if (backupOnCloseCb) backupOnCloseCb.addEventListener("change", function () {
     saveConfig({ backupOnClose: backupOnCloseCb.checked });
   });
+  (function bindResumeTabs() {
+    const resumeCb = document.getElementById("resume-open-tabs");
+    if (!resumeCb) return;
+    resumeCb.addEventListener("change", function () {
+      saveConfig({ resumeTabs: resumeCb.checked });
+    });
+  })();
+
+  /* ---------- 设置 → 编辑器：排版（字号 / 行高 / 段距 / 字体 / Tab） ----------
+     控件全部用下拉：取值离散、可键盘操作、与 zpad 的「点一下选一个」一致，
+     比数字步进器少一层焦点管理，也不怕用户输入非法值。 */
+  function fillSelect(id, items, value) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = "";
+    items.forEach(function (it) {
+      const o = document.createElement("option");
+      o.value = String(it.v);
+      o.textContent = it.t;
+      el.appendChild(o);
+    });
+    el.value = String(value);
+  }
+
+  function numRange(min, max, step, suffix, digits) {
+    const out = [];
+    for (let v = min; v <= max + 1e-6; v += step) {
+      const n = Math.round(v * 10) / 10;
+      out.push({ v: n, t: (digits ? n.toFixed(digits) : String(n)) + (suffix || "") });
+    }
+    return out;
+  }
+
+  let typesetBuilt = false;
+  function buildTypesetSelects() {
+    if (typesetBuilt) return;
+    typesetBuilt = true;
+    fillSelect("sel-editor-font", FONT_CHOICES.body.map(function (f) { return { v: f.id, t: f.label }; }), "");
+    fillSelect("sel-source-font", FONT_CHOICES.source.map(function (f) { return { v: f.id, t: f.label }; }), "");
+    fillSelect("sel-editor-size", numRange(12, 24, 1, " px"), 16);
+    fillSelect("sel-source-size", numRange(10, 20, 1, " px"), 14);
+    fillSelect("sel-editor-lh", numRange(1.2, 2.2, 0.1, "", 1), 1.7);
+    fillSelect("sel-source-lh", numRange(1.2, 2.2, 0.1, "", 1), 1.6);
+    fillSelect("sel-para-spacing", numRange(0.2, 1.2, 0.1, " 字", 1), 0.6);
+    fillSelect("sel-tab-size", [{ v: 2, t: "2 空格" }, { v: 4, t: "4 空格" }, { v: 8, t: "8 空格" }], 4);
+  }
+
+  /** 排版改动后统一收口：存配置 → 写变量 → 重算行号与渲染侧块位置 */
+  function afterTypesetChange(patch) {
+    saveConfig(patch);
+    applyTypography();
+    if (typeof updateLineGutter === "function") updateLineGutter();
+    if (typeof scheduleEditorGutter === "function") scheduleEditorGutter(true);
+  }
+
+  function syncTypesetUI() {
+    buildTypesetSelects();
+    const c = getConfig();
+    fillSelect("sel-editor-font", FONT_CHOICES.body.map(function (f) { return { v: f.id, t: f.label }; }), c.editorFontFamily || "");
+    fillSelect("sel-source-font", FONT_CHOICES.source.map(function (f) { return { v: f.id, t: f.label }; }), c.sourceFontFamily || "");
+    const setVal = function (id, v) {
+      const el = document.getElementById(id);
+      if (el) el.value = String(v);
+    };
+    setVal("sel-editor-size", clampNum(c.editorFontSize, 12, 24, 16));
+    setVal("sel-source-size", clampNum(c.sourceFontSize, 10, 20, 14));
+    setVal("sel-editor-lh", clampNum(c.editorLineHeight, 1.2, 2.2, 1.7));
+    setVal("sel-source-lh", clampNum(c.sourceLineHeight, 1.2, 2.2, 1.6));
+    setVal("sel-para-spacing", clampNum(c.paraSpacing, 0.2, 1.2, 0.6));
+    setVal("sel-tab-size", [2, 4, 8].indexOf(parseInt(c.tabSize, 10)) >= 0 ? parseInt(c.tabSize, 10) : 4);
+    const ut = document.getElementById("use-tabs");
+    if (ut) ut.checked = !!c.useTabs;
+    // 文件页
+    const ne = document.getElementById("sel-new-encoding");
+    if (ne) ne.value = c.defaultEncoding || "";
+    const neol = document.getElementById("sel-new-eol");
+    if (neol) neol.value = c.newFileEol || "system";
+  }
+
+  (function bindTypeset() {
+    const map = [
+      ["sel-editor-font", "editorFontFamily", "str"],
+      ["sel-source-font", "sourceFontFamily", "str"],
+      ["sel-editor-size", "editorFontSize", "num"],
+      ["sel-source-size", "sourceFontSize", "num"],
+      ["sel-editor-lh", "editorLineHeight", "num"],
+      ["sel-source-lh", "sourceLineHeight", "num"],
+      ["sel-para-spacing", "paraSpacing", "num"],
+      ["sel-tab-size", "tabSize", "num"],
+    ];
+    map.forEach(function (m) {
+      const el = document.getElementById(m[0]);
+      if (!el) return;
+      el.addEventListener("change", function () {
+        const patch = {};
+        patch[m[1]] = m[2] === "num" ? parseFloat(el.value) : el.value;
+        afterTypesetChange(patch);
+      });
+    });
+    const ut = document.getElementById("use-tabs");
+    if (ut) ut.addEventListener("change", function () { afterTypesetChange({ useTabs: ut.checked }); });
+    const ne = document.getElementById("sel-new-encoding");
+    if (ne) ne.addEventListener("change", function () { saveConfig({ defaultEncoding: ne.value }); });
+    const neol = document.getElementById("sel-new-eol");
+    if (neol) neol.addEventListener("change", function () { saveConfig({ newFileEol: neol.value }); });
+    const reset = document.getElementById("typeset-reset");
+    if (reset) reset.addEventListener("click", function () {
+      afterTypesetChange({
+        editorFontSize: DEFAULT_CONFIG.editorFontSize,
+        sourceFontSize: DEFAULT_CONFIG.sourceFontSize,
+        editorLineHeight: DEFAULT_CONFIG.editorLineHeight,
+        sourceLineHeight: DEFAULT_CONFIG.sourceLineHeight,
+        paraSpacing: DEFAULT_CONFIG.paraSpacing,
+        tabSize: DEFAULT_CONFIG.tabSize,
+        useTabs: DEFAULT_CONFIG.useTabs,
+      });
+      syncTypesetUI();
+      showToast("排版已恢复默认");
+    });
+    buildTypesetSelects();
+    syncTypesetUI();
+  })();
+
+  /* 关于页：版本号走 Rust（CARGO_PKG_VERSION），链接交系统默认浏览器打开。
+     没有 Tauri 能力（harness / 纯浏览器）时把链接复制到剪贴板兜底。 */
+  let aboutLoaded = false;
+  async function loadAboutInfo() {
+    if (aboutLoaded) return;
+    aboutLoaded = true;
+    try {
+      if (TAURI) {
+        const v = await tauriInvoke("get_app_version");
+        const el = document.getElementById("about-version");
+        if (el && v) el.textContent = "v" + v;
+      }
+    } catch (e) { /* 拿不到版本不影响其他信息展示 */ }
+  }
+  document.querySelectorAll("#tb-panel-about [data-url]").forEach(function (btn) {
+    btn.addEventListener("click", async function () {
+      const url = btn.dataset.url;
+      try {
+        if (TAURI) { await tauriInvoke("open_external_url", { url: url }); return; }
+      } catch (e) { /* 落到复制 */ }
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast("链接已复制：" + url);
+      } catch (e) {
+        showToast(url);
+      }
+    });
+  });
+
   function showTbTab(name) {
     const tabBtn = document.querySelector('#tb-tabs .tb-tab[data-tab="' + name + '"]');
-    if (tabBtn && tabBtn.classList.contains("hidden")) name = "assoc"; // EPUB 模式无工具栏 Tab
+    if (tabBtn && tabBtn.classList.contains("hidden")) name = "file"; // EPUB 模式无工具栏 Tab
     document.querySelectorAll("#tb-tabs .tb-tab").forEach(function (t) {
       t.classList.toggle("active", t.dataset.tab === name);
     });
-    const tb = document.getElementById("tb-panel-toolbar");
-    const ac = document.getElementById("tb-panel-assoc");
-    const ot = document.getElementById("tb-panel-other");
-    if (tb) tb.classList.toggle("hidden", name !== "toolbar");
-    if (ac) ac.classList.toggle("hidden", name !== "assoc");
-    if (ot) ot.classList.toggle("hidden", name !== "other");
-    // 仅在切到「文件关联」时才查询注册表状态，避免打开弹窗时被 4 次 reg query 拖慢
-    if (name === "assoc") refreshAssocChecks();
+    const panels = {
+      toolbar: document.getElementById("tb-panel-toolbar"),
+      editor: document.getElementById("tb-panel-editor"),
+      file: document.getElementById("tb-panel-file"),
+      other: document.getElementById("tb-panel-other"),
+      about: document.getElementById("tb-panel-about"),
+    };
+    Object.keys(panels).forEach(function (k) {
+      if (panels[k]) panels[k].classList.toggle("hidden", k !== name);
+    });
+    // 仅在切到「文件」时才查询注册表状态，避免打开弹窗时被 4 次 reg query 拖慢
+    if (name === "file") refreshAssocChecks();
+    if (name === "editor") syncTypesetUI();
     if (name === "other") syncBackupSettingUI();
+    if (name === "about") loadAboutInfo();
   }
   document.querySelectorAll("#tb-tabs .tb-tab").forEach(function (t) {
     t.addEventListener("click", function () { showTbTab(t.dataset.tab); });
@@ -573,16 +768,17 @@
   if (toolbarSettingsBtn) toolbarSettingsBtn.addEventListener("click", function () {
     const title = toolbarSettingsModal && toolbarSettingsModal.querySelector("h3");
     if (title) title.textContent = "设置";
-    // EPUB 只读模式：隐藏工具栏 Tab，从「文件关联」开始
+    // EPUB 只读模式：隐藏工具栏 Tab，直接落在「文件」页（文件关联在其中）
     if (window.__epubActive) {
       tbCtx = null;                          // 双列表已隐藏，防误触
       setTbTabsVisible("assoc-only");
       if (toolbarSettingsModal) openModal(toolbarSettingsModal);
+      showTbTab("file");
       refreshAssocChecks();
       return;
     }
     if (pdfCustomizeActive()) {
-      // PDF 模式：同一套 Word 双列表，上下文换成 PDF 工具栏；Tab 栏保留（含「文件关联 / 其他」）
+      // PDF 模式：同一套 Word 双列表，上下文换成 PDF 工具栏；Tab 栏保留（含「编辑器 / 文件 / 其他」）
       tbCtx = window.PDFApp.getToolbarCtx();
       tbAvailSel = null;
       tbCurSelIdx = -1;
@@ -623,7 +819,7 @@
   }
   async function refreshAssocChecks() {
     const loading = document.getElementById("register-assoc-loading");
-    const checks = document.querySelector("#tb-panel-assoc .tb-assoc-checks");
+    const checks = document.querySelector("#tb-panel-file .tb-assoc-checks");
     if (loading) loading.classList.remove("hidden");
     if (checks) checks.classList.add("loading");
     try {
@@ -685,6 +881,35 @@
   function getConfig() { return appConfig; }
   /** 关闭确认框选「不保存」时是否写临时副本（设置 → 其他；默认开，旧配置兼容） */
   function backupOnCloseEnabled() { return getConfig().backupOnClose !== false; }
+
+  /** 宿主平台：windows / macos / linux。启动时问一次 Rust，之后用缓存。
+   *  浏览器（harness）里拿不到时按 navigator.platform 粗判，最后兜底 lf。 */
+  let hostPlatform = "";
+  async function loadHostPlatform() {
+    if (hostPlatform) return hostPlatform;
+    try {
+      if (TAURI) hostPlatform = await tauriInvoke("get_platform");
+    } catch (e) { /* 落到下面的兜底判断 */ }
+    if (!hostPlatform) {
+      const p = (navigator.platform || "") + " " + (navigator.userAgent || "");
+      hostPlatform = /Win/i.test(p) ? "windows" : (/Mac/i.test(p) ? "macos" : "linux");
+    }
+    return hostPlatform;
+  }
+
+  /** 新建文件该用的行尾：设置里选「跟随系统」时 Windows 用 CRLF，其余 LF。
+   *  只对「没有原文件」的场景生效——打开已有文件始终按文件自身行尾保真写回。 */
+  function newFileLineEnding() {
+    const c = getConfig();
+    const pick = c.newFileEol || "system";
+    if (pick === "lf" || pick === "crlf" || pick === "cr") return pick;
+    // 平台还没问到（极早期新建）时同步粗判一次，避免先写成 LF 再改
+    if (!hostPlatform) {
+      const p = (navigator.platform || "") + " " + (navigator.userAgent || "");
+      hostPlatform = /Win/i.test(p) ? "windows" : (/Mac/i.test(p) ? "macos" : "linux");
+    }
+    return hostPlatform === "windows" ? "crlf" : "lf";
+  }
 
   /* =====================================================================
    * 常量与全局状态
@@ -760,6 +985,17 @@
     refreshDirtyMark();
   }
   /** 未保存视觉提示：窗口标题前缀 ● + 顶栏徽标（复用关闭保护的 savedSignature 基线） */
+  /** 状态栏保存状态：与左侧文件地址并排显示「已保存 / 未保存」，
+   *  取代原先往右侧统计区写「已保存：<完整路径>」的做法（路径已在左边，重复且会盖掉字数）。 */
+  function updateSaveStateMark(dirty) {
+    const el = document.getElementById("file-state");
+    if (!el) return;
+    const hasFile = !!(currentFile && currentFile.path);
+    if (!hasFile) { el.textContent = ""; el.className = "file-state"; return; }
+    el.textContent = dirty ? "未保存" : "已保存";
+    el.className = "file-state " + (dirty ? "dirty" : "saved");
+  }
+
   function refreshDirtyMark() {
     let dirty = hasUnsavedChanges();
     // PDF / EPUB 的脏标记来自 pdf.js 自己的 dirty（contentSignature 对整窗视图返回 null）
@@ -769,6 +1005,7 @@
     const dot = toolbar && toolbar.querySelector('[data-action="save"] .dirty-dot');
     if (dot) dot.classList.toggle("hidden", !dirty);
     updateTabDirtyDot(dirty);   // 同步当前标签上的琥珀圆点
+    updateSaveStateMark(dirty); // 状态栏「已保存 / 未保存」与文件地址并排
     updateLineGutter();        // 源码/文本模式的行号与修改行标记
     scheduleEditorGutter(true); // Markdown 渲染侧行号与改动块（基线可能刚变）
   }
@@ -867,6 +1104,10 @@
   let pendingImageDataUrl = null;
   /** 当前页面缩放比例（0.5–2.0） */
   let currentZoom = 1;
+  /* 排版算出来的实际像素：行号栏字号与正文行高都要用它，
+     否则正文放大后行号条还按 12px/1.6em 画，越往下越对不齐。见 applyTypography()。 */
+  let currentGutterFontPx = 12;
+  let currentLinePx = 27;
   /** 是否处于源码视图（单视图：仅源码文本框） */
   let sourceMode = false;
   /** 是否处于源码分栏模式（左渲染 / 右源码，双向同步） */
@@ -898,7 +1139,6 @@
   let tabs = [];
   let activeTabId = null;
   let tabSeq = 0;
-  let tabsPersistTimer = null;
   let tabMenuTabId = null;
   let tabChoiceGate = null;   // Promise.withResolvers() 的句柄
 
@@ -1128,7 +1368,9 @@
       findOpen: findBar ? !findBar.classList.contains("hidden") : false,
       findQuery: findInput ? findInput.value : "",
       findReplace: replaceInput ? replaceInput.value : "",
-      findCase: findCase ? !!findCase.checked : false,
+      findCase: findToggleState("find-case"),
+      findWord: findToggleState("find-word"),
+      findRegex: findToggleState("find-regex"),
       findSide: lastFindSide,
     };
   }
@@ -1214,7 +1456,9 @@
     if (encodingSelect) encodingSelect.value = s.encodingValue || "";
     if (findInput) findInput.value = s.findQuery || "";
     if (replaceInput) replaceInput.value = s.findReplace || "";
-    if (findCase) findCase.checked = !!s.findCase;
+    setFindToggle("find-case", s.findCase);
+    setFindToggle("find-word", s.findWord);
+    setFindToggle("find-regex", s.findRegex);
     lastFindSide = s.findSide || "editor";
     renderFind = null; sourceFind = null;
     if (findBar) findBar.classList.toggle("hidden", !s.findOpen);
@@ -1293,14 +1537,20 @@
     if (dot) dot.classList.toggle("hidden", !dirty);
   }
 
+  /* 会话恢复列表写盘。
+   * 曾经是 300ms 防抖：另存为（改名 / 改后缀）后如果马上关窗，防抖还没触发，
+   * 落盘的是改名前的旧路径 —— 下次启动按旧路径找不到文件，标签就「消失」了。
+   * 现在改为立即写，并用一条 Promise 链串行化，避免并发覆盖；返回 Promise 供 await。 */
+  let tabsPersistChain = Promise.resolve();
   function persistOpenTabs() {
-    if (tabsPersistTimer) clearTimeout(tabsPersistTimer);
-    tabsPersistTimer = setTimeout(function () {
-      saveConfig({ openTabs: tabs.filter(function (t) { return !!t.path; }).map(function (t) {
-        const sc = (t.snap && t.snap.scroll) ? t.snap.scroll : { wrap: 0, editor: 0, source: 0, sourceHl: 0 };
-        return { path: t.path, scroll: sc };
-      }) });
-    }, 300);
+    const list = tabs.filter(function (t) { return !!t.path; }).map(function (t) {
+      const sc = (t.snap && t.snap.scroll) ? t.snap.scroll : { wrap: 0, editor: 0, source: 0, sourceHl: 0 };
+      return { path: t.path, scroll: sc };
+    });
+    tabsPersistChain = tabsPersistChain.then(function () {
+      return saveConfig({ openTabs: list });
+    }).catch(function () {});
+    return tabsPersistChain;
   }
 
   /* ---------- 三态确认弹窗：取消 / 不保存 / 保存 ---------- */
@@ -1406,7 +1656,7 @@
     try {
       const saved = await tauriInvoke("save_unsaved_backup", {
         path: path, content: content,
-        encoding: enc, bom: f.bom || "", lineEnding: f.lineEnding || "",
+        encoding: enc, bom: f.bom || "", lineEnding: f.lineEnding || newFileLineEnding(),
       });
       // 静默留副本：写盘成功即返回路径，不再弹提示打断关闭流程
       // 同时记录索引，启动时会把副本内容自动恢复到原文件标签（原磁盘文件不动）
@@ -1575,7 +1825,8 @@
     captureActiveTab();
     resetViewToPlain();
     const t = addTabObject({ path: null, kind: kind, title: "未命名" });
-    currentFile = { path: null, kind: kind };
+    // 新空白文档没有原文件，编码/行尾取设置里的「新文件默认值」（行尾可跟随系统）
+    currentFile = { path: null, kind: kind, encoding: "", bom: "", lineEnding: newFileLineEnding(), readOnly: false };
     history = [takeSnapshot()]; historyIndex = 0;
     lastWasCommand = true; lastChangeTs = Date.now();
     savedSignature = contentSignature();
@@ -2109,6 +2360,14 @@
 
   document.getElementById("image-ok").addEventListener("click", function () {
     const url = imageUrlInput.value.trim();
+    // 对话框期间焦点在 <dialog> 里，选区已失效：必须先把焦点还回编辑器并恢复选区，
+    // 否则 insertHTML 落到 body 或上一次的旧位置——表现为「选完图片什么都没插进去」。
+    // 本地图片分支原先漏了这两步，只有 URL 分支有。
+    function insertAtCursor(src) {
+      editor.focus();
+      restoreSelection();
+      insertImage(src);
+    }
     closeModal(imageDialog);
     if (pendingImageDataUrl) {
       if (!isSafeImage(pendingImageDataUrl)) {
@@ -2117,7 +2376,7 @@
         imagePickBtn.textContent = "选择本地图片…";
         return;
       }
-      insertImage(pendingImageDataUrl);
+      insertAtCursor(pendingImageDataUrl);
       pendingImageDataUrl = null;
       imagePickBtn.textContent = "选择本地图片…";
     } else if (url) {
@@ -2125,9 +2384,7 @@
         uiAlert("图片地址需以 http(s):// 或受限的 data:image 开头，或使用本地上传。");
         return;
       }
-      editor.focus();
-      restoreSelection();
-      insertImage(url);
+      insertAtCursor(url);
     } else {
       uiAlert("请选择本地图片或填写图片 URL。");
     }
@@ -2486,6 +2743,15 @@
       const _stem = _n.replace(/\.[^.]+$/, "").trim();
       if (_stem) pageTitle = _stem;
     }
+    /* 导出跟随「设置 → 编辑器」的排版：所见即所得。
+       取绝对值，不乘 zoom —— 窗口缩放只影响屏幕，不该改变产出的字号； */
+    const cfg = getConfig();
+    const exSize = clampNum(cfg.editorFontSize, 12, 24, 16);
+    const exLh = clampNum(cfg.editorLineHeight, 1.2, 2.2, 1.7);
+    const exPara = clampNum(cfg.paraSpacing, 0.2, 1.2, 0.6);
+    const exFont = fontStackOf("body", cfg.editorFontFamily)
+      || '-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif';
+    const exMono = fontStackOf("source", cfg.sourceFontFamily) || "Consolas,Menlo,monospace";
     return (
       '<!DOCTYPE html>\n' +
       '<html lang="zh-CN">\n' +
@@ -2494,24 +2760,25 @@
       '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n' +
       "<title>" + pageTitle + "</title>\n" +
       "<style>\n" +
-      "  body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto," +
-      "\"Helvetica Neue\",Arial,\"PingFang SC\",\"Microsoft YaHei\",sans-serif;" +
-      "line-height:1.7;color:#1f2937;max-width:800px;margin:40px auto;padding:0 20px;}\n" +
+      "  body{font-family:" + exFont + ";" +
+      "font-size:" + exSize + "px;line-height:" + exLh + ";" +
+      "color:#1f2937;max-width:800px;margin:40px auto;padding:0 20px;}\n" +
       "  h1,h2,h3,h4,h5,h6{line-height:1.3;margin:1.2em 0 .6em;}\n" +
       "  h1{font-size:2em;} h2{font-size:1.6em;} h3{font-size:1.3em;} h4{font-size:1.1em;}\n" +
-      "  p{margin:.6em 0;}\n" +
+      "  p{margin:" + exPara + "em 0;}\n" +
       "  a{color:#2563eb;}\n" +
       "  blockquote{border-left:4px solid #d1d5db;margin:1em 0;padding:.4em 1em;" +
       "color:#4b5563;background:#f9fafb;}\n" +
       "  code{background:#f3f4f6;padding:.15em .4em;border-radius:4px;" +
-      "font-family:Consolas,Menlo,monospace;font-size:.9em;}\n" +
-      "  pre{background:#f3f4f6;padding:12px;border-radius:6px;overflow:auto;}\n" +
+      "font-family:" + exMono + ";font-size:.9em;}\n" +
+      "  pre{background:#f3f4f6;padding:12px;border-radius:6px;overflow:auto;" +
+      "tab-size:" + clampNum(cfg.tabSize, 2, 8, 4) + ";}\n" +
       "  pre code{background:none;padding:0;}\n" +
       "  table{border-collapse:collapse;width:100%;margin:1em 0;}\n" +
       "  td,th{border:1px solid #d1d5db;padding:8px;}\n" +
       "  img{max-width:100%;height:auto;}\n" +
       "  hr{border:none;border-top:1px solid #d1d5db;margin:1.5em 0;}\n" +
-      "  ul,ol{margin:.6em 0;padding-left:1.6em;}\n" +
+      "  ul,ol{margin:" + exPara + "em 0;padding-left:1.6em;}\n" +
       "</style>\n" +
       "</head>\n" +
       "<body>\n" +
@@ -3854,15 +4121,31 @@
   }
 
   /** 拼装完整 HTML 文档（源模板 head + 当前编辑内容） */
-  function buildFullDocument() {
+  /** HTML 片段缩进美化（src/pretty-html.js）。模块没加载时原样返回，绝不让保存失败。 */
+  function prettyHtmlFragment(html) {
+    if (!html) return "";
+    if (!window.MojianPrettyHtml || !window.MojianPrettyHtml.prettyHtml) return html;
+    try {
+      return window.MojianPrettyHtml.prettyHtml(html);
+    } catch (e) {
+      return html;
+    }
+  }
+
+  function buildFullDocumentFrom(bodyHtml) {
     const head = loadedHead && loadedHead.trim()
       ? loadedHead
       : '<meta charset="UTF-8">';
     return (
       '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n' +
       head + "\n</head>\n<body>\n" +
-      serializedEditorHtml(false) + "\n</body>\n</html>"
+      bodyHtml + "\n</body>\n</html>"
     );
+  }
+
+  function buildFullDocument() {
+    // 正文按层级缩进后再落盘：源码栏看到的排版就是写进文件的样子
+    return buildFullDocumentFrom(prettyHtmlFragment(serializedEditorHtml(false)));
   }
 
   function triggerDownload(filename, content, mime) {
@@ -4444,7 +4727,7 @@
       const loss = estimateMdTextLoss(editor.innerHTML, content);
       if (loss > 0.15) {
         showToast("⚠️ 保存的 MD 可能丢失约 " + Math.round(loss * 100) + "% 文本，建议另存备份核对");
-        setStatus("⚠️ MD 往返可能丢失内容，已照常保存：" + path, true);
+        setStatus("⚠️ MD 往返可能丢失内容，已照常保存", true);
       }
     }
     try {
@@ -4462,10 +4745,11 @@
         bom: meta.bom || undefined,
         lineEnding: meta.lineEnding || undefined,
       });
-      setStatus("已保存：" + path);
       savedSignature = contentSignature();   // 关闭保护基线：以"刚落盘的内容"为准
       clearBackupRecord(path);               // 已落盘，这份副本不再需要自动恢复
       refreshDirtyMark();                    // 保存成功 = 回到基线，清除未保存标记
+      // 路径已经常驻在状态栏左侧，这里只补一句轻提示；不再把整条路径写进右侧统计区
+      showToast("已保存");
       if (kind === "markdown") {
         const lossy = detectMdFormatLoss();
         if (lossy.length) {
@@ -4592,7 +4876,8 @@
       kind: kind,
       encoding: saveEnc || "utf-8",
       bom: saveBom,
-      lineEnding: prevMeta.lineEnding || "lf",
+      // 没有原文件（新草稿直接另存）时按设置里的「新文件行尾」，默认跟随系统
+      lineEnding: prevMeta.lineEnding || newFileLineEnding(),
       readOnly: false,
     };
     // 同步顶栏下拉口径，但直接赋值不派发 change——否则会按新编码重读磁盘、把内容冲掉。
@@ -4623,7 +4908,7 @@
       at.path = path; at.kind = kind; at.title = baseName(path);
       captureActiveTab();
       renderTabs();
-      persistOpenTabs();
+      await persistOpenTabs();   // 必须等写完：改名后立刻关窗也能记住新路径
     }
   }
 
@@ -4729,18 +5014,71 @@
   }
 
   /* =====================================================================
+   * 排版（设置 → 编辑器）：字号 / 行高 / 段距 / 字体 / Tab 宽度
+   * 全部落到 CSS 变量，编辑区、源码栏、Markdown 行号栏共用同一组值；
+   * 只影响显示，不写进 .md / .html 内容，也不改保存口径。
+   * 字体候选表 FONT_CHOICES 在配置定义处（脚本加载期就要用来填下拉）。
+   * ===================================================================== */
+  /** 数值夹取：配置手改坏了也不至于把排版炸掉 */
+  function clampNum(v, min, max, fallback) {
+    const n = parseFloat(v);
+    if (!isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  function fontStackOf(kind, id) {
+    const list = FONT_CHOICES[kind] || [];
+    for (let i = 0; i < list.length; i++) if (list[i].id === (id || "")) return list[i].stack;
+    return "";
+  }
+
+  /** 把配置里的排版参数写进 CSS 变量。缩放倍率在此相乘，始终保持「字号×倍率」。 */
+  function applyTypography() {
+    const c = getConfig();
+    const root = document.documentElement;
+    const es = clampNum(c.editorFontSize, 12, 24, 16);
+    const ss = clampNum(c.sourceFontSize, 10, 20, 14);
+    const elh = clampNum(c.editorLineHeight, 1.2, 2.2, 1.7);
+    const slh = clampNum(c.sourceLineHeight, 1.2, 2.2, 1.6);
+    const ps = clampNum(c.paraSpacing, 0.2, 1.2, 0.6);
+    const ts = [2, 4, 8].indexOf(parseInt(c.tabSize, 10)) >= 0 ? parseInt(c.tabSize, 10) : 4;
+    // 缩放只乘字号：画布宽度、工具栏、行号栏容器都不变（元素级 zoom 会连画布一起缩）
+    root.style.setProperty("--editor-font-size", (es * currentZoom) + "px");
+    root.style.setProperty("--source-font-size", (ss * currentZoom) + "px");
+    root.style.setProperty("--editor-line-height", String(elh));
+    root.style.setProperty("--source-line-height", String(slh));
+    root.style.setProperty("--para-spacing", ps + "em");
+    root.style.setProperty("--tab-size", String(ts));
+    // 字体：空串表示用 CSS 里的默认栈，此时移除内联变量让样式表兜底
+    const bf = fontStackOf("body", c.editorFontFamily);
+    const sf = fontStackOf("source", c.sourceFontFamily);
+    if (bf) root.style.setProperty("--editor-font-family", bf);
+    else root.style.removeProperty("--editor-font-family");
+    if (sf) root.style.setProperty("--source-font-family", sf);
+    else root.style.removeProperty("--source-font-family");
+    // Markdown 行号条的字号跟随正文字号，避免正文变大后行号显得过小
+    currentGutterFontPx = Math.max(10, Math.round(es * 0.75 * currentZoom));
+    currentLinePx = es * elh * currentZoom;   // 渲染侧行号条一格的高度（px）
+    root.style.setProperty("--editor-gutter-font-size", currentGutterFontPx + "px");
+    return { es, ss, elh, slh, ps, ts };
+  }
+
+  /** Tab 键插入的缩进内容：空格按 Tab 宽度补齐，或直接插制表符。 */
+  function tabIndent() {
+    const c = getConfig();
+    const ts = [2, 4, 8].indexOf(parseInt(c.tabSize, 10)) >= 0 ? parseInt(c.tabSize, 10) : 4;
+    return c.useTabs ? "\t" : new Array(ts + 1).join(" ");
+  }
+
+  /* =====================================================================
    * 缩放（页面 Zoom）：优先走 Tauri webview.setZoom，否则 CSS zoom 兜底
    * ===================================================================== */
   function clampZoom(v) { return Math.min(2, Math.max(0.5, v)); }
 
   function applyZoom(scale, persist) {
     currentZoom = clampZoom(scale);
-    // 只缩放正文字号：画布宽度、工具栏、行号栏容器都不变（原先的元素级 zoom
-    // 会把画布一起缩小，导致"缩小按钮"连布局一起缩）。
-    // 用 CSS 变量统一驱动编辑区、源码栏与行号栏，三个区域字号始终同步。
-    const root = document.documentElement;
-    root.style.setProperty("--editor-font-size", (16 * currentZoom) + "px");
-    root.style.setProperty("--source-font-size", (14 * currentZoom) + "px");
+    // 字号由 applyTypography 统一写变量（字号×倍率），此处只负责倍率本身
+    applyTypography();
     updateLineGutter();   // 字号变了，行号行高与滚动位置要跟着重算
     scheduleEditorGutter(true);   // 渲染侧块位置/行高也跟着变
     const zl = document.getElementById("zoom-label");
@@ -4805,7 +5143,8 @@
     } else if (currentFile && currentFile.kind === "text") {
       src = sourceView.value; // 纯文本源码即真相
     } else {
-      src = serializedEditorHtml(false);
+      // HTML：按层级缩进后显示，长文档不再是一整行标签串
+      src = prettyHtmlFragment(serializedEditorHtml(false));
     }
     sourceView.value = src;
     editor.style.display = "none";
@@ -4853,7 +5192,7 @@
     else if (currentFile && currentFile.kind === "json") src = sourceView.value; // JSON 源码即真相
     else if (currentFile && currentFile.kind === "svg") src = sourceView.value;
     else if (currentFile && currentFile.kind === "text") src = sourceView.value;
-    else src = editor.innerHTML;
+    else src = prettyHtmlFragment(serializedEditorHtml(false));   // HTML：缩进后可读
     sourceView.value = src;
     editor.style.display = "";
     sourceView.style.display = "block";
@@ -5497,13 +5836,113 @@
   const findBar = document.getElementById("find-bar");
   const findInput = document.getElementById("find-input");
   const replaceInput = document.getElementById("replace-input");
-  const findCase = document.getElementById("find-case");
-  let renderFind = null;    // 渲染区匹配：{ matches:[{node,start,end}], query, cs, idx }
-  let sourceFind = null;    // 源码区匹配：{ matches:[pos...], query, cs, idx }
+  const findCaseBtn = document.getElementById("find-case");
+  const findWordBtn = document.getElementById("find-word");
+  const findRegexBtn = document.getElementById("find-regex");
+  const findCountEl = document.getElementById("find-count");
+  let renderFind = null;    // 渲染区匹配：{ matches:[{node,start,end,groups}], key, idx }
+  let sourceFind = null;    // 源码区匹配：{ matches:[{start,end,groups}], key, idx }
   let lastFindSide = "editor"; // 分栏模式：查找/替换跟随当前聚焦面板（editor 渲染区 / source 源码）
 
   // 编辑内容会移动匹配位置，使已构建的查找结果失效
-  function invalidateFind() { renderFind = null; sourceFind = null; }
+  function invalidateFind() { renderFind = null; sourceFind = null; updateFindCount(); }
+
+  /* ---------- 查找选项：Aa（区分大小写）/ ab（全字匹配）/ .*（正则） ---------- */
+  /** 读取某个开关按钮的按下态（按钮用 aria-pressed 表达，便于 CSS 与快照共用一套真值） */
+  function findToggleState(id) {
+    const el = document.getElementById(id);
+    return !!(el && el.getAttribute("aria-pressed") === "true");
+  }
+  function setFindToggle(id, on) {
+    const el = document.getElementById(id);
+    if (el) el.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  function findOpts() {
+    const on = function (el) { return !!(el && el.getAttribute("aria-pressed") === "true"); };
+    return {
+      q: findInput ? findInput.value : "",
+      cs: on(findCaseBtn),
+      word: on(findWordBtn),
+      regex: on(findRegexBtn),
+    };
+  }
+  /** 缓存键：任一选项变化都必须让旧匹配失效 */
+  function findOptsKey(o) {
+    return o.q + "\u0000" + (o.cs ? 1 : 0) + (o.word ? 1 : 0) + (o.regex ? 1 : 0);
+  }
+  /** 全字匹配边界：两侧都不能紧邻字母 / 数字 / 下划线 / 汉字 */
+  function isWordBoundary(text, start, end) {
+    const isWordCh = function (ch) { return !!ch && /[A-Za-z0-9_\u4e00-\u9fff]/.test(ch); };
+    return !isWordCh(text.charAt(start - 1)) && !isWordCh(text.charAt(end));
+  }
+  /** 在一段文本里找全部命中。
+   *  正则模式额外带回 groups（m.slice()），替换时可按 $1..$9 展开；
+   *  非法正则返回空数组而不是抛错——用户正在敲正则，中途不完整是常态。 */
+  function findRangesIn(text, o) {
+    const out = [];
+    if (!text || !o.q) return out;
+    if (o.regex) {
+      let re;
+      try { re = new RegExp(o.q, o.cs ? "g" : "gi"); }
+      catch (e) { return out; }
+      let m, guard = 0;
+      while ((m = re.exec(text)) !== null && guard++ < 20000) {
+        if (m[0] === "") { re.lastIndex++; continue; }   // 零宽匹配防死循环
+        out.push({ start: m.index, end: m.index + m[0].length, groups: m.slice() });
+      }
+      return out;
+    }
+    const hay = o.cs ? text : text.toLowerCase();
+    const needle = o.cs ? o.q : o.q.toLowerCase();
+    let from = 0, p;
+    while ((p = hay.indexOf(needle, from)) !== -1) {
+      const end = p + needle.length;
+      if (!o.word || isWordBoundary(text, p, end)) out.push({ start: p, end: end });
+      from = end;
+    }
+    return out;
+  }
+  /** 替换串里的 $1..$9 按本次匹配的捕获组展开（仅正则模式有 groups，其余原样） */
+  function expandReplacement(repl, hit) {
+    if (!hit || !hit.groups) return repl;
+    return repl.replace(/\$(\d)/g, function (_, d) {
+      const g = hit.groups[Number(d)];
+      return g === undefined ? "" : g;
+    });
+  }
+  /** 匹配计数：显示「当前 / 总数」，无结果显示「无结果」，正则非法显示「正则无效」 */
+  function updateFindCount() {
+    if (!findCountEl) return;
+    const o = findOpts();
+    findCountEl.classList.remove("no-match");
+    if (!o.q) { findCountEl.textContent = ""; return; }
+    if (o.regex) {
+      try { new RegExp(o.q, o.cs ? "g" : "gi"); }
+      catch (e) { findCountEl.textContent = "正则无效"; findCountEl.classList.add("no-match"); return; }
+    }
+    const set = (sourceMode || (splitMode && lastFindSide === "source")) ? sourceFind : renderFind;
+    const total = set ? set.matches.length : 0;
+    if (!total) { findCountEl.textContent = "无结果"; findCountEl.classList.add("no-match"); return; }
+    const cur = set.idx >= 0 ? set.idx + 1 : 1;
+    findCountEl.textContent = cur + " / " + total;
+  }
+  let findCountTimer = null;
+  /** 输入 / 切换选项时重算计数（不跳转），180ms 防抖避免长文档每次按键全量遍历 */
+  function scheduleFindCount() {
+    if (findCountTimer) clearTimeout(findCountTimer);
+    findCountTimer = setTimeout(function () {
+      findCountTimer = null;
+      const o = findOpts();
+      if (!o.q) { renderFind = null; sourceFind = null; updateFindCount(); return; }
+      const key = findOptsKey(o);
+      if (sourceMode || (splitMode && lastFindSide === "source")) {
+        if (!sourceFind || sourceFind.key !== key) sourceFind = { matches: findRangesIn(sourceView.value, o), key: key, idx: -1 };
+      } else if (!renderFind || renderFind.key !== key) {
+        renderFind = { matches: buildRenderMatches(o), key: key, idx: -1 };
+      }
+      updateFindCount();
+    }, 180);
+  }
 
   // 把命中的 range 精确垂直居中到渲染区滚动容器（.editor-wrap）
   function scrollRangeToCenter(range) {
@@ -5520,6 +5959,17 @@
     const ae = document.activeElement;
     if (ae === sourceView) lastFindSide = "source";
     else if (ae === editor || (editor && editor.contains(ae))) lastFindSide = "editor";
+    // VS Code 习惯：选中的文字直接带进查找框（单行、不过长时才带，避免整段塞进来）
+    if (findInput && !findInput.value) {
+      let sel = "";
+      if (sourceView && (sourceMode || lastFindSide === "source") && sourceView.selectionStart !== sourceView.selectionEnd) {
+        sel = sourceView.value.slice(sourceView.selectionStart, sourceView.selectionEnd);
+      } else {
+        const s = window.getSelection();
+        if (s && s.rangeCount && editor.contains(s.anchorNode)) sel = String(s).trim();
+      }
+      if (sel && sel.indexOf("\n") < 0 && sel.length <= 120) findInput.value = sel;
+    }
     if (findBar) {
       // 顶部浮动：精确贴在工具栏底边下方（工具栏高度随换行/主题变化，按真实位置算）
       // 标签栏在工具栏下方：浮条须贴在标签栏底边，否则会盖住标签
@@ -5531,6 +5981,7 @@
       findBar.classList.remove("hidden");
     }
     if (findInput) findInput.focus();
+    scheduleFindCount();
   }
   function closeFindBar() {
     if (findBar) findBar.classList.add("hidden");
@@ -5538,20 +5989,18 @@
     if (sel) sel.removeAllRanges();
     renderFind = null;
     sourceFind = null;
+    if (findCountEl) { findCountEl.textContent = ""; findCountEl.classList.remove("no-match"); }
   }
   /* ---------- 渲染区查找：遍历所有文本节点，记录每一处出现，支持上/下翻 ---------- */
-  function buildRenderMatches(q, cs) {
+  function buildRenderMatches(o) {
     const out = [];
     const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, null);
     let n;
     while ((n = walker.nextNode())) {
       if (!n.textContent) continue;
-      const text = cs ? n.textContent : n.textContent.toLowerCase();
-      const needle = cs ? q : q.toLowerCase();
-      let from = 0, p;
-      while ((p = text.indexOf(needle, from)) !== -1) {
-        out.push({ node: n, start: p, end: p + q.length });
-        from = p + q.length;
+      const hits = findRangesIn(n.textContent, o);
+      for (let i = 0; i < hits.length; i++) {
+        out.push({ node: n, start: hits[i].start, end: hits[i].end, groups: hits[i].groups });
       }
     }
     return out;
@@ -5578,45 +6027,44 @@
     if (sourceMode) { doFindSource(forward); return; }
     if (splitMode && lastFindSide === "source") { doFindSource(forward); return; }
     if (!findInput) return;
-    const q = findInput.value;
-    if (!q) return;
-    const cs = !!(findCase && findCase.checked);
-    if (!renderFind || renderFind.query !== q || renderFind.cs !== cs) {
-      renderFind = { matches: buildRenderMatches(q, cs), query: q, cs: cs, idx: -1 };
+    const o = findOpts();
+    if (!o.q) return;
+    const key = findOptsKey(o);
+    if (!renderFind || renderFind.key !== key) {
+      renderFind = { matches: buildRenderMatches(o), key: key, idx: -1 };
     }
-    if (!renderFind.matches.length) { setStatus("未找到：" + q); return; }
+    if (!renderFind.matches.length) { setStatus("未找到：" + o.q); updateFindCount(); return; }
     const ni = stepRender(forward);
     renderFind.idx = ni;
     selectAndCenter(renderFind.matches[ni]);
-    setStatus("匹配：" + (ni + 1) + " / " + renderFind.matches.length);
+    updateFindCount();
   }
   function replaceCurrent() {
     if (sourceMode) { replaceCurrentSource(); return; }
     if (splitMode && lastFindSide === "source") { replaceCurrentSource(); return; }
     if (!renderFind || renderFind.idx < 0) { doFind(true); if (!renderFind || renderFind.idx < 0) return; }
-    const r = renderFind.matches[renderFind.idx];
-    const q = renderFind.query;
-    const repl = replaceInput ? replaceInput.value : "";
-    const node = r.node;
+    const hit = renderFind.matches[renderFind.idx];
+    const key = renderFind.key;
+    const repl = expandReplacement(replaceInput ? replaceInput.value : "", hit);
+    const node = hit.node;
     const text = node.textContent;
     const before = editor.innerHTML;
-    node.textContent = text.slice(0, r.start) + repl + text.slice(r.end);
+    node.textContent = text.slice(0, hit.start) + repl + text.slice(hit.end);
     if (editor.innerHTML !== before) commitHistory();
     lastWasCommand = true;
-    const cs = renderFind.cs;
-    renderFind = { matches: buildRenderMatches(q, cs), query: q, cs: cs, idx: renderFind.idx };
+    const o = findOpts();
+    renderFind = { matches: buildRenderMatches(o), key: key, idx: renderFind.idx };
     setStatus("已替换 1 处");
     doFind(true);
   }
   function replaceAll() {
     if (sourceMode) { replaceAllSource(); return; }
     if (splitMode && lastFindSide === "source") { replaceAllSource(); return; }
-    const q = findInput ? findInput.value : "";
-    if (!q) return;
-    const cs = !!(findCase && findCase.checked);
+    const o = findOpts();
+    if (!o.q) return;
     const repl = replaceInput ? replaceInput.value : "";
-    const matches = buildRenderMatches(q, cs);
-    if (!matches.length) { setStatus("未找到：" + q); return; }
+    const matches = buildRenderMatches(o);
+    if (!matches.length) { setStatus("未找到：" + o.q); return; }
     const before = editor.innerHTML;
     // 按节点分组，组内从后往前替换，避免偏移错位
     const byNode = Object.groupBy(matches, function (m) { return m.node; });
@@ -5625,7 +6073,7 @@
       const list = byNode[key].toSorted(function (a, b) { return b.start - a.start; });
       let text = list[0].node.textContent;
       list.forEach(function (m) {
-        text = text.slice(0, m.start) + repl + text.slice(m.end);
+        text = text.slice(0, m.start) + expandReplacement(repl, m) + text.slice(m.end);
         count++;
       });
       list[0].node.textContent = text;
@@ -5634,6 +6082,7 @@
     lastWasCommand = true;
     setStatus("已替换 " + count + " 处");
     renderFind = null;
+    updateFindCount();
   }
 
   /* ---------- 源码/分栏视图查找：直接操作 textarea 文本，记录每处字符位置 ---------- */
@@ -5669,14 +6118,8 @@
     const caretY = caretTopInTextarea(sourceView, pos);
     sourceView.scrollTop = Math.max(0, caretY - sourceView.clientHeight / 2);
   }
-  function buildSourceMatches(q, cs) {
-    const text = sourceView.value;
-    const hay = cs ? text : text.toLowerCase();
-    const needle = cs ? q : q.toLowerCase();
-    const out = [];
-    let from = 0, p;
-    while ((p = hay.indexOf(needle, from)) !== -1) { out.push(p); from = p + needle.length; }
-    return out;
+  function buildSourceMatches(o) {
+    return findRangesIn(sourceView.value, o);
   }
   function stepSource(forward) {
     if (!sourceFind || !sourceFind.matches.length) return -1;
@@ -5689,59 +6132,62 @@
   }
   function doFindSource(forward) {
     if (!findInput || !sourceView) return;
-    const q = findInput.value;
-    if (!q) return;
-    const cs = !!(findCase && findCase.checked);
-    if (!sourceFind || sourceFind.query !== q || sourceFind.cs !== cs) {
-      sourceFind = { matches: buildSourceMatches(q, cs), query: q, cs: cs, idx: -1 };
+    const o = findOpts();
+    if (!o.q) return;
+    const key = findOptsKey(o);
+    if (!sourceFind || sourceFind.key !== key) {
+      sourceFind = { matches: buildSourceMatches(o), key: key, idx: -1 };
     }
-    if (!sourceFind.matches.length) { setStatus("原文区未找到：" + q); return; }
+    if (!sourceFind.matches.length) { setStatus("原文区未找到：" + o.q); updateFindCount(); return; }
     const ni = stepSource(forward);
     sourceFind.idx = ni;
-    const pos = sourceFind.matches[ni];
+    const hit = sourceFind.matches[ni];
     sourceView.focus();
-    try { sourceView.setSelectionRange(pos, pos + q.length); } catch (e) {}
-    scrollSourceToPos(pos);
-    setStatus("原文区匹配：" + (ni + 1) + " / " + sourceFind.matches.length);
+    try { sourceView.setSelectionRange(hit.start, hit.end); } catch (e) {}
+    scrollSourceToPos(hit.start);
+    updateFindCount();
   }
   function replaceCurrentSource() {
     if (!sourceFind || sourceFind.idx < 0) { doFindSource(true); if (!sourceFind || sourceFind.idx < 0) return; }
-    const q = sourceFind.query;
-    const cs = sourceFind.cs;
-    const repl = replaceInput ? replaceInput.value : "";
-    const pos = sourceFind.matches[sourceFind.idx];
+    const key = sourceFind.key;
+    const hit = sourceFind.matches[sourceFind.idx];
+    const repl = expandReplacement(replaceInput ? replaceInput.value : "", hit);
     const text = sourceView.value;
-    const next = text.slice(0, pos) + repl + text.slice(pos + q.length);
+    const next = text.slice(0, hit.start) + repl + text.slice(hit.end);
     suppressSourceInput = true;
     sourceView.value = next;
     highlightSource();
     const oldIdx = sourceFind.idx;
-    sourceFind = { matches: buildSourceMatches(q, cs), query: q, cs: cs, idx: oldIdx };
-    const np = sourceFind.matches[oldIdx] !== undefined ? sourceFind.matches[oldIdx] : -1;
-    if (np >= 0) {
+    const o = findOpts();
+    sourceFind = { matches: buildSourceMatches(o), key: key, idx: oldIdx };
+    const np2 = sourceFind.matches[oldIdx];
+    if (np2) {
       sourceView.focus();
-      try { sourceView.setSelectionRange(np, np + q.length); } catch (e) {}
-      scrollSourceToPos(np);
+      try { sourceView.setSelectionRange(np2.start, np2.end); } catch (e) {}
+      scrollSourceToPos(np2.start);
     }
     setStatus("原文区已替换 1 处");
     doFindSource(true);
   }
   function replaceAllSource() {
-    const q = findInput ? findInput.value : "";
-    if (!q) return;
-    const cs = !!(findCase && findCase.checked);
+    const o = findOpts();
+    if (!o.q) return;
     const repl = replaceInput ? replaceInput.value : "";
     const text = sourceView.value;
-    const hay = cs ? text : text.toLowerCase();
-    const needle = cs ? q : q.toLowerCase();
-    let out = "", i = 0, count = 0, p;
-    while ((p = hay.indexOf(needle, i)) !== -1) { out += text.slice(i, p) + repl; i = p + needle.length; count++; }
-    out += text.slice(i);
+    const hits = findRangesIn(text, o);
+    if (!hits.length) { setStatus("原文区未找到：" + o.q); return; }
+    // 从后往前拼，避免前面的替换把后面的偏移顶掉
+    let out = text, count = 0;
+    for (let i = hits.length - 1; i >= 0; i--) {
+      out = out.slice(0, hits[i].start) + expandReplacement(repl, hits[i]) + out.slice(hits[i].end);
+      count++;
+    }
     suppressSourceInput = true;
     sourceView.value = out;
     highlightSource();
     sourceFind = null;
     setStatus("原文区已替换 " + count + " 处");
+    updateFindCount();
   }
 
   if (findBar) {
@@ -5750,11 +6196,28 @@
     document.getElementById("find-replace").addEventListener("click", replaceCurrent);
     document.getElementById("find-replace-all").addEventListener("click", replaceAll);
     document.getElementById("find-close").addEventListener("click", closeFindBar);
-    if (findInput) findInput.addEventListener("keydown", function (e) {
-      if (e.key === "Enter") { e.preventDefault(); if (e.isComposing || e.keyCode === 229) return; doFind(true); }
+    // 三个选项按钮：按下态写在 aria-pressed 上，CSS 据此给底色
+    [findCaseBtn, findWordBtn, findRegexBtn].forEach(function (btn) {
+      if (!btn) return;
+      btn.addEventListener("click", function () {
+        const on = btn.getAttribute("aria-pressed") === "true";
+        btn.setAttribute("aria-pressed", on ? "false" : "true");
+        renderFind = null;
+        sourceFind = null;
+        scheduleFindCount();
+        if (findInput) findInput.focus();
+      });
     });
+    if (findInput) {
+      findInput.addEventListener("input", scheduleFindCount);
+      findInput.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); if (e.isComposing || e.keyCode === 229) return; doFind(!e.shiftKey); }
+        else if (e.key === "Escape") { e.preventDefault(); closeFindBar(); }
+      });
+    }
     if (replaceInput) replaceInput.addEventListener("keydown", function (e) {
       if (e.key === "Enter") { e.preventDefault(); if (e.isComposing || e.keyCode === 229) return; replaceCurrent(); }
+      else if (e.key === "Escape") { e.preventDefault(); closeFindBar(); }
     });
   }
   // 分栏模式：记录当前聚焦的面板，使查找/替换跟随鼠标所在侧（左渲染区 / 右源码）
@@ -6076,7 +6539,7 @@
     editorGutter.style.setProperty("--gutter-width", "24px");
     editorGutter.style.setProperty("--gutter-inset", "0px");
     editorGutter.style.setProperty("--gutter-pad-x", "2px");
-    editorGutter.style.setProperty("--gutter-font-size", "12px");
+    editorGutter.style.setProperty("--gutter-font-size", currentGutterFontPx + "px");
     if (!editorGutterMap) editorGutterMap = buildEditorGutterMap();
     if (!editorGutterMap) return;
     withGutterTx(function (tx) {
@@ -6101,6 +6564,12 @@
         if (rec.chip.textContent !== num) rec.chip.textContent = num;
         const y = onScreen ? top + "px" : "-9999px";
         if (rec.chip.style.top !== y) { rec.chip.style.top = y; tx.moves++; }
+        // 一格行号的高度必须等于正文行高（px）：字号/行高一改，1.6em 的 CSS 兜底就对不上了
+        const hpx = Math.round(currentLinePx) + "px";
+        if (rec.chip.style.height !== hpx) {
+          rec.chip.style.height = hpx;
+          rec.chip.style.lineHeight = hpx;
+        }
         const disp = onScreen ? "block" : "none";
         if (rec.chip.style.display !== disp) rec.chip.style.display = disp;
         keep.add(key);
@@ -6481,13 +6950,13 @@
   sourceView.addEventListener("keydown", function (e) {
     if (e.key !== "Tab" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
-    insertAtCaretSource(TAB_INDENT);
+    insertAtCaretSource(tabIndent());
     if (sourceMode) recordInput();          // 直接改 value 不触发 input，手动补记撤销点
     if (splitMode) scheduleSyncSourceToEditor();
   });
 
-  /** Tab 键插入的缩进内容；默认 4 空格（Markdown 稳定），需真 tab 字符时改成 "\t" 即可 */
-  const TAB_INDENT = "    ";
+  /* 缩进内容由设置里的「Tab 宽度 / 用制表符」决定，见 tabIndent()；
+     原先这里是写死的 4 空格常量，改成函数后两处插入点共用同一口径。 */
 
   /* ---------- 源码/文本模式：Alt+Shift+鼠标拖矩形（列块）选区 ----------
      浏览器 textarea 原生只支持连续选区，这里用半透明 overlay 显示矩形块，
@@ -6694,7 +7163,7 @@
         runCommand("indent");
       } else {
         e.preventDefault();
-        insertAtCaretEditor(TAB_INDENT);
+        insertAtCaretEditor(tabIndent());
       }
       return;
     }
@@ -6737,9 +7206,62 @@
     }
   });
 
+  /** 从剪贴板里挑第一张图片文件：截图工具 / 浏览器「复制图片」都落在这里。
+   *  items 优先（Chrome/Edge/WebView2 都把位图放在 item.kind==="file"），
+   *  files 兜底（部分来源只填 files 不填 items）。 */
+  function imageFileFromClipboard(cd) {
+    if (!cd) return null;
+    const items = cd.items ? Array.prototype.slice.call(cd.items) : [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.kind === "file" && /^image\//i.test(it.type || "")) {
+        const f = it.getAsFile();
+        if (f) return f;
+      }
+    }
+    const files = cd.files ? Array.prototype.slice.call(cd.files) : [];
+    for (let i = 0; i < files.length; i++) {
+      if (/^image\//i.test(files[i].type || "")) return files[i];
+    }
+    return null;
+  }
+
+  /** 粘贴的图片一律内嵌为 data URL（与「插入图片 → 选本地图片」同一条路），
+   *  这样保存后不依赖外部路径；代价是文档体积变大，超过 8MB 先问一句。 */
+  function insertPastedImage(file) {
+    const LIMIT = 8 * 1024 * 1024;
+    if (file.size > LIMIT) {
+      uiAlert("图片太大（" + (file.size / 1048576).toFixed(1) + "MB），超过 8MB 不适合内嵌。请先压缩或改用「插入图片 → 填 URL」。");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = function () {
+      const src = String(reader.result || "");
+      if (!isSafeImage(src)) { uiAlert("不支持的图片格式。"); return; }
+      editor.focus();
+      insertImage(src);
+      commitHistory();
+      updatePlaceholder();
+      scheduleAutosave();
+      scheduleStatus();
+      showToast("已插入图片（内嵌 base64，文件体积会变大）");
+    };
+    reader.onerror = function () { uiAlert("读取剪贴板图片失败。"); };
+    reader.readAsDataURL(file);
+  }
+
   editor.addEventListener("paste", function (e) {
+    const cd = e.clipboardData || window.clipboardData;
+    // 图片优先：截图后直接 Ctrl+V。命中就完全不碰文本分支，
+    // 否则带图粘贴会被 getData("text/plain") 拿到空串、把原内容替换成空。
+    const img = imageFileFromClipboard(cd);
+    if (img) {
+      e.preventDefault();
+      insertPastedImage(img);
+      return;
+    }
     e.preventDefault();
-    const text = (e.clipboardData || window.clipboardData).getData("text/plain");
+    const text = (cd).getData("text/plain");
     const before = editor.innerHTML;
     suppressInput = true;
     document.execCommand("insertText", false, text);
@@ -6805,22 +7327,31 @@
     // 工作目录侧栏：恢复上次的展开状态与宽度（默认折叠，不挤压画布）
     applyWorkdirWidth();
     setWorkdirOpen(!!appConfig.workdirOpen, false);
-    // 应用上次页面缩放
+    // 应用上次页面缩放；没有记录时也走一次排版，确保字号/行高/段距/字体落到 CSS 变量
     try {
       const z = parseFloat(localStorage.getItem("editorZoom"));
       if (!isNaN(z) && z >= 0.5 && z <= 2) applyZoom(z, false);
+      else applyTypography();
     } catch (e) {}
+    loadHostPlatform();   // 新文件默认行尾要判平台，先问一次缓存起来
     // 多标签下视图模式按标签独立保存与恢复，不再用全局 sourceSplit 默认值强制首标签分栏。
     // 会话恢复：按上次保存的路径列表逐个重开标签，再把上次「不保存」丢弃的副本内容自动恢复进去。
     // 兼容旧版纯字符串数组与新三件套 { path, scroll }；scroll 为上次离开前的滚动位置。
-    const savedRaw = Array.isArray(appConfig.openTabs) ? appConfig.openTabs : [];
+    // 设置 → 其他里可关掉「下次启动恢复上次打开的文件」；关掉后直接开空白文档
+    const resumeTabs = appConfig.resumeTabs !== false;
+    const savedRaw = (resumeTabs && Array.isArray(appConfig.openTabs)) ? appConfig.openTabs : [];
+    let restoreFailed = 0;
     for (let i = 0; i < savedRaw.length; i++) {
       const e = savedRaw[i];
       if (!e) continue;
       const p = (typeof e === "string") ? e : (e.path || "");
       if (!p) continue;
       const sc = (typeof e === "object" && e.scroll) ? e.scroll : null;
-      try { await openPathInTab(p, { scroll: sc }); } catch (e2) {}
+      try { await openPathInTab(p, { scroll: sc }); } catch (e2) { restoreFailed++; }
+    }
+    // 上次会话里有文件被改名 / 删除 / 移动时，静默跳过会让人以为「标签自己没了」，这里明确说一句
+    if (restoreFailed > 0) {
+      showToast("有 " + restoreFailed + " 个上次打开的文件已不存在（可能被改名或移动），未能恢复");
     }
     try { await restoreUnsavedBackups(); } catch (e2) {}   // 副本自动恢复：不阻塞后续启动文件
     // 启动文件来源（优先级：多实例「新建」注入 > 多实例打开注入 > 命令行参数）；

@@ -17,6 +17,8 @@ pub fn run() {
             commands::save_file_bytes,
             commands::save_files_bytes,
             commands::get_app_version,
+            commands::get_platform,
+            commands::open_external_url,
             commands::open_containing_folder,
             commands::list_supported_files,
             commands::list_directory,
