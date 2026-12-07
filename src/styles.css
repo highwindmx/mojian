@@ -111,12 +111,6 @@
     color: var(--color-muted);
   }
 
-  .app-header .header-label {
-    font-size: 12px;
-    color: var(--color-muted);
-    user-select: none;
-  }
-
   .app-header .header-actions {
     display: flex;
     align-items: center;
@@ -779,7 +773,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 5px 10px;
+    padding: 5px 14px 5px 10px;   /* 右侧多留 4px：避开滚动条，角标不压边 */
     font-size: 13px;
     cursor: pointer;
     user-select: none;
@@ -789,6 +783,21 @@
   .tb-word-row .tb-word-ico { display: inline-flex; flex-shrink: 0; }
   .tb-word-row .tb-word-ico svg { width: 16px; height: 16px; display: block; }
   .tb-word-row .tb-word-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* 「仅 HTML」角标：底色固定为卡片色，避免行 hover 时对比度下降 */
+  /* Markdown 文档下「仅 HTML」项：整体弱化，但角标保持原色以便读出原因 */
+  .tb-word-row.tb-word-dim .tb-word-name,
+  .tb-word-row.tb-word-dim .tb-word-ico { opacity: 0.62; }
+  .tb-word-row .tb-word-tag {
+    flex: 0 0 auto;
+    font-size: 10.5px;
+    line-height: 1.5;
+    padding: 0 5px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--color-border-strong);
+    background: var(--color-surface);
+    color: var(--color-muted);
+    white-space: nowrap;
+  }
   .tb-word-row.tb-word-divider-row {
     color: var(--color-muted);
     font-size: 12px;
@@ -810,7 +819,7 @@
     overflow-y: auto;
     height: calc(88vh - 110px);   /* 固定高度：切换 Tab 只换内容不换弹窗高度 */
     margin: 0 -8px;
-    padding: 0 8px;
+    padding: 0 8px 14px;          /* 底部留白：最后一行不贴边被裁 */
     overscroll-behavior: contain;  /* 滚到底不把滚动链传给主界面 */
   }
   .tb-scroll-body::-webkit-scrollbar { width: 8px; }

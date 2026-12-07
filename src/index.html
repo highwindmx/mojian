@@ -25,10 +25,9 @@
       <select id="theme-select" class="header-select" title="切换主题">
         <option value="light">浅色</option>
         <option value="sepia">豆沙绿</option>
-        <option value="yellow">养眼黄</option>
-        <option value="dark">暗色</option>
+        <option value="yellow">米黄</option>
+        <option value="dark">深色</option>
       </select>
-      <label class="header-label" id="encoding-label" title="文件编码（打开/保存）">编码</label>
       <select id="encoding-select" class="header-select" title="文件编码（打开/保存）">
         <option value="">自动</option>
         <option value="utf-8">UTF-8</option>
@@ -291,7 +290,6 @@
             <div class="tb-word-list" id="tb-avail-list" role="listbox" aria-label="可用命令"></div>
           </div>
         </div>
-        <p class="modal-desc" id="tb-htmlonly-desc">「下划线、文字颜色、背景颜色、视频」仅在 HTML 文档中显示——Markdown 保存不了这些格式，编辑 .md 时自动隐藏。</p>
         <div class="tb-toolbar-reset-row">
           <button type="button" id="toolbar-reset">恢复默认</button>
         </div>
@@ -302,42 +300,42 @@
           <div class="set-row">
             <div class="set-info">
               <div class="set-label">正文字体</div>
-              <div class="set-desc">渲染视图与 HTML 文档的正文用字体；系统没有的字体自动回退到同族字体。</div>
+              <div class="set-desc">正文显示字体，缺失时自动回退。</div>
             </div>
             <select class="set-select" id="sel-editor-font" aria-label="正文字体"></select>
           </div>
           <div class="set-row">
             <div class="set-info">
               <div class="set-label">正文字号</div>
-              <div class="set-desc">只影响显示，不写进文档；工具栏的缩放按钮仍在此外再乘一个倍率。</div>
+              <div class="set-desc">仅影响显示，与工具栏缩放叠加。</div>
             </div>
             <select class="set-select" id="sel-editor-size" aria-label="正文字号"></select>
           </div>
           <div class="set-row">
             <div class="set-info">
               <div class="set-label">正文行高</div>
-              <div class="set-desc">行与行的距离。改大更松快，改小一屏能看更多。</div>
+              <div class="set-desc">行间距，越大越疏朗。</div>
             </div>
             <select class="set-select" id="sel-editor-lh" aria-label="正文行高"></select>
           </div>
           <div class="set-row">
             <div class="set-info">
               <div class="set-label">源码字体</div>
-              <div class="set-desc">源码 / 纯文本 / Markdown 分栏右侧所用的等宽字体。</div>
+              <div class="set-desc">源码与分栏视图的等宽字体。</div>
             </div>
             <select class="set-select" id="sel-source-font" aria-label="源码字体"></select>
           </div>
           <div class="set-row">
             <div class="set-info">
               <div class="set-label">源码字号</div>
-              <div class="set-desc">等宽字通常比正文小一号更整齐，默认 14。</div>
+              <div class="set-desc">通常比正文小一号。</div>
             </div>
             <select class="set-select" id="sel-source-size" aria-label="源码字号"></select>
           </div>
           <div class="set-row">
             <div class="set-info">
               <div class="set-label">源码行高</div>
-              <div class="set-desc">源码栏的行距，与正文行高分开调。</div>
+              <div class="set-desc">源码栏行距，独立于正文。</div>
             </div>
             <select class="set-select" id="sel-source-lh" aria-label="源码行高"></select>
           </div>
@@ -347,21 +345,21 @@
           <div class="set-row">
             <div class="set-info">
               <div class="set-label">段落间距</div>
-              <div class="set-desc">相邻两段之间的距离（相对字号）。Markdown 里段落本就是空行分隔，这里只管显示。</div>
+              <div class="set-desc">段落间距，按字号比例。</div>
             </div>
             <select class="set-select" id="sel-para-spacing" aria-label="段落间距"></select>
           </div>
           <div class="set-row">
             <div class="set-info">
               <div class="set-label">Tab 宽度</div>
-              <div class="set-desc">按 Tab 键插入几个空格，也决定已有制表符显示多宽。</div>
+              <div class="set-desc">Tab 插入空格数，兼作制表符宽度。</div>
             </div>
             <select class="set-select" id="sel-tab-size" aria-label="Tab 宽度"></select>
           </div>
           <div class="set-row">
             <div class="set-info">
               <div class="set-label">缩进用制表符</div>
-              <div class="set-desc">默认用空格（Markdown 更稳）；开启后 Tab 键插入真正的制表符。</div>
+              <div class="set-desc">开启后插入制表符而非空格。</div>
             </div>
             <label class="set-switch">
               <input type="checkbox" id="use-tabs">
@@ -373,12 +371,12 @@
           <div class="set-row set-row-last">
             <div class="set-info">
               <div class="set-label">恢复默认排版</div>
-              <div class="set-desc">正文字号 16、源码 14、行高 1.7 / 1.6、段距 0.6、Tab 4 空格。不影响缩放与字体选择。</div>
+              <div class="set-desc">重置字号、行高、段距与 Tab。</div>
             </div>
             <button type="button" id="typeset-reset" class="set-btn">恢复默认</button>
           </div>
         </div>
-        <p class="modal-desc">排版只改变屏幕上的显示效果：导出的网页 / 图片 / PDF 会跟随这套设置，但 Markdown 源文本一个字符都不会被改动。</p>
+        <p class="modal-desc">只影响显示与导出，不改动源文本。</p>
       </div>
       <div class="tb-tab-panel hidden" id="tb-panel-file">
         <div class="set-group">
@@ -386,7 +384,7 @@
           <div class="set-row">
             <div class="set-info">
               <div class="set-label">默认编码</div>
-              <div class="set-desc">新建文档另存时用这个编码；打开已有文件时仍按文件自身的编码，选「自动」则优先 UTF-8、失败再试 GBK。</div>
+              <div class="set-desc">新文档的保存编码；已有文件按原编码。</div>
             </div>
             <select class="set-select" id="sel-new-encoding" aria-label="新文件默认编码">
               <option value="">自动</option>
@@ -399,7 +397,7 @@
           <div class="set-row">
             <div class="set-info">
               <div class="set-label">默认换行符</div>
-              <div class="set-desc">只对没有原文件的新文档生效。跟随系统＝Windows 用 CRLF、macOS / Linux 用 LF。打开已有文件时永远保留它原来的换行符。</div>
+              <div class="set-desc">新文档的换行符；已有文件保持不变。</div>
             </div>
             <select class="set-select" id="sel-new-eol" aria-label="新文件默认换行符">
               <option value="system">跟随系统</option>
@@ -412,7 +410,7 @@
         <div class="set-group">
           <div class="set-group-title">文件类型关联（Windows）</div>
           <div class="tb-assoc-block">
-            <p class="modal-desc">勾选要注册为墨笺默认打开程序的类型（含分色墨字图标）；取消勾选则解除注册。点「应用」生效。</p>
+            <p class="modal-desc">勾选后点「应用」注册为默认打开方式。</p>
             <p id="register-assoc-loading" class="tb-assoc-loading hidden">正在检测文件关联状态…</p>
             <div class="tb-assoc-checks">
               <label class="tb-assoc-check"><input type="checkbox" data-assoc="md"><span class="assoc-ico" style="--ico-bg:#32353a">墨</span><span class="assoc-name">Markdown</span><span class="assoc-ext">（.md）</span></label>
@@ -432,8 +430,8 @@
           <div class="set-group-title">关闭与备份</div>
           <div class="set-row">
             <div class="set-info">
-              <div class="set-label">关闭未保存文件时留临时副本</div>
-              <div class="set-desc">关闭确认框选「不保存」时，在系统临时目录留一份可找回的副本；关掉则直接丢弃。PDF / EPUB 不产生文本副本。</div>
+              <div class="set-label">关闭时保留临时副本</div>
+              <div class="set-desc">选「不保存」时留备份，可找回。</div>
             </div>
             <label class="set-switch">
               <input type="checkbox" id="backup-on-close">
@@ -442,8 +440,8 @@
           </div>
           <div class="set-row">
             <div class="set-info">
-              <div class="set-label">下次启动恢复上次打开的文件</div>
-              <div class="set-desc">关闭时记录当前标签列表与滚动位置，下次启动按原顺序重开；已改名或删除的文件会自动跳过并提示。</div>
+              <div class="set-label">启动时恢复标签</div>
+              <div class="set-desc">恢复标签与滚动位置，失效文件跳过。</div>
             </div>
             <label class="set-switch">
               <input type="checkbox" id="resume-open-tabs">
@@ -458,7 +456,7 @@
             <div class="set-about-logo" aria-hidden="true">墨</div>
             <div class="set-info">
               <div class="set-label">墨笺 <span class="set-about-ver" id="about-version">—</span></div>
-              <div class="set-desc">本地多格式文档编辑器：Markdown / HTML / PDF / EPUB / JSON / 纯文本。不联网、不上传，文件还在原来的位置。</div>
+              <div class="set-desc">Markdown / HTML / PDF / EPUB 等多格式，本地打开，不联网。</div>
             </div>
           </div>
           <div class="set-row">
@@ -478,7 +476,7 @@
           <div class="set-row">
             <div class="set-info">
               <div class="set-label">技术栈</div>
-              <div class="set-desc">Tauri 2 · Rust · 原生 HTML/CSS/JS（零构建，前端编译期嵌入 exe）</div>
+              <div class="set-desc">Tauri 2 · Rust · 原生 HTML/CSS/JS（零构建）</div>
             </div>
           </div>
         </div>

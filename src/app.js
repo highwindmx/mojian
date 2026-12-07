@@ -64,7 +64,7 @@
    * ===================================================================== */
   const DEFAULT_CONFIG = {
     windowSize: null,      // { w, h } 物理像素；关闭前的窗格大小
-    theme: "light",        // light | sepia(豆沙绿) | yellow(养眼黄) | dark
+    theme: "light",        // light | sepia(豆沙绿) | yellow(米黄) | dark(深色)
     toolbar: null,         // 工具栏自定义布局（按钮顺序/显隐），null=使用默认
     pdfToolbar: null,      // PDF 工具栏自定义布局（同上），null=使用默认
     defaultEncoding: "",   // ""=自动(UTF-8 优先, GBK 兜底) | "utf-8" | "gbk" | "utf-16le" | "utf-16be"
@@ -435,6 +435,13 @@
     nm.className = "tb-word-name";
     nm.textContent = it.name + (it.kind === "group" ? " ▾" : "");
     row.appendChild(nm);
+    /* 仅 HTML 可用的命令：行内直接标出，替代底部整段说明 */
+    if (it.htmlOnly) {
+      const tag = document.createElement("span");
+      tag.className = "tb-word-tag";
+      tag.textContent = "仅 HTML";
+      row.appendChild(tag);
+    }
     return row;
   }
 
@@ -445,8 +452,11 @@
     /* 左列表：当前显示的选项（按顺序） */
     tbCurList.replaceChildren();
     if (tbCurSelIdx >= flex.length) tbCurSelIdx = flex.length - 1;
+    const mdDoc = isMarkdownDoc();
     flex.forEach(function (tok, fi) {
       const row = tbRowFor(tok, ctx.items);
+      /* Markdown 文档下这些命令不会出现在工具栏，弱化显示避免"已配置=可见"的误解 */
+      if (mdDoc && ctx.items[tok] && ctx.items[tok].htmlOnly) row.classList.add("tb-word-dim");
       if (fi === tbCurSelIdx) row.classList.add("selected");
       row.addEventListener("click", function () {
         tbCurSelIdx = fi;
@@ -468,6 +478,7 @@
     tbAvailList.replaceChildren();
     avail.forEach(function (tok) {
       const row = tbRowFor(tok, ctx.items);
+      if (mdDoc && ctx.items[tok] && ctx.items[tok].htmlOnly) row.classList.add("tb-word-dim");
       if (tbAvailSel === tok) row.classList.add("selected");
       row.addEventListener("click", function () {
         tbAvailSel = tok;
@@ -755,14 +766,12 @@
     const tabsEl = document.getElementById("tb-tabs");
     const tbTab = tabsEl && tabsEl.querySelector('.tb-tab[data-tab="toolbar"]');
     const tbPanel = document.getElementById("tb-panel-toolbar");
-    const desc = document.getElementById("tb-htmlonly-desc");
     const assocOnly = mode === "assoc-only";
     if (tabsEl) tabsEl.classList.remove("hidden");
     if (tbTab) tbTab.classList.toggle("hidden", assocOnly);
     if (tbPanel) tbPanel.classList.toggle("hidden", assocOnly);
     if (tbWordPanel) tbWordPanel.classList.toggle("hidden", assocOnly);
     if (toolbarSettingsModal) toolbarSettingsModal.classList.add("wide");
-    if (desc) desc.classList.toggle("hidden", mode !== "editor");
   }
 
   if (toolbarSettingsBtn) toolbarSettingsBtn.addEventListener("click", function () {
@@ -3269,7 +3278,7 @@
     if (msg) showToast(msg, isError);
   }
 
-  /* 主程序（HTML/Markdown 编辑器）状态栏：字数 / 词数 / 编码 / 光标位置。
+  /* 主程序（HTML/Markdown 编辑器）状态栏：字数 / 只读 / 光标位置。
    * 直接写 #status（不走 setStatus，避免每次输入都弹 Toast）。
    * PDF 模式下由 pdf.js 接管状态栏，这里直接返回。 */
   let statusTimer = null;
@@ -3287,7 +3296,6 @@
     if (window.__pdfActive || window.__epubActive) return;
     const el = document.getElementById("status");
     if (!el) return;
-    const enc = (encodingSelect && encodingSelect.value) || "自动";
     const isText = !!(currentFile && currentFile.kind === "text");
     // 纯文本模式下内容在源码栏，富文本编辑区是空的
     const text = isText
@@ -3316,7 +3324,7 @@
       if (lc) pos = "　行 " + lc.line + "，字符 " + lc.col;
     } catch (e) {}
     const ro = (currentFile && currentFile.readOnly) ? "　只读" : "";
-    el.textContent = "字数 " + chars + "　编码 " + (enc || "自动") + ro + pos;
+    el.textContent = "字数 " + chars + ro + pos;
     el.classList.remove("status-error");
   }
   function scheduleStatus() {
@@ -5820,14 +5828,12 @@
     }
   }
 
-  /* 编码选框只对文本类文档有意义：PDF / EPUB 模式下连同「编码」标签一起隐藏。
+  /* 编码选框只对文本类文档有意义：PDF / EPUB 模式下隐藏。
    * pdf.js open()/close() 与 enterEpub/exitEpub 在模式切换点调用本函数（全局挂载）。 */
   function updateEncodingVisible() {
     const hide = !!(window.__pdfActive || window.__epubActive);
     const sel = document.getElementById("encoding-select");
-    const lab = document.getElementById("encoding-label");
     if (sel) sel.classList.toggle("hidden", hide);
-    if (lab) lab.classList.toggle("hidden", hide);
   }
   window.__updateEncodingVisible = updateEncodingVisible;
 
