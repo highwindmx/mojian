@@ -1492,6 +1492,8 @@
       el.dataset.tabId = t.id;
       el.setAttribute("role", "tab");
       el.setAttribute("aria-selected", t.id === activeTabId ? "true" : "false");
+      // 单个 tab 可聚焦：键盘用户可 Tab 到标签栏，再按 Ctrl+Tab / 方向键切换（R3）
+      el.setAttribute("tabindex", t.id === activeTabId ? "0" : "-1");
       el.dataset.tip = t.path || t.title;
       el.setAttribute("aria-label", t.title);
       if (t.path && isFavorited(t.path)) {

@@ -54,10 +54,10 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- ============================ 工具栏（由 app.js 依据配置动态渲染） ============================ -->
-  <div class="toolbar" id="toolbar"><!-- 按钮 / 分组由 app.js 动态生成 --></div>
+  <div class="toolbar" id="toolbar" role="navigation" aria-label="编辑工具栏"><!-- 按钮 / 分组由 app.js 动态生成 --></div>
 
   <!-- ============================ PDF 工具栏（由 pdf.js 依据配置动态渲染，支持顶部「定制」） ============================ -->
-  <div class="toolbar pdf-toolbar hidden" id="pdf-toolbar"><!-- 按钮 / 分组由 pdf.js 动态生成 --></div>
+  <div class="toolbar pdf-toolbar hidden" id="pdf-toolbar" role="navigation" aria-label="PDF 工具栏"><!-- 按钮 / 分组由 pdf.js 动态生成 --></div>
 
   <!-- ============================ 标签栏（工具栏与编辑区之间；必须是兄弟节点，
        不能放进 #toolbar —— renderToolbar() 每次会 innerHTML="" 清空它） ============================ -->
@@ -87,7 +87,7 @@
   </div>
 
   <!-- ============================ 编辑区 ============================ -->
-  <div class="editor-wrap" id="editor-wrap">
+  <main class="editor-wrap" id="editor-wrap">
     <!-- Markdown 大纲侧栏（默认隐藏，工具栏「大纲」按钮切换；sticky 钉在左，长文档内部可滚） -->
     <div class="md-outline hidden" id="md-outline">
       <div class="md-outline-head">
@@ -107,7 +107,7 @@
       <div class="col-select-overlay" id="col-select-overlay" aria-hidden="true"></div>
       <button type="button" class="col-mode-btn" id="col-mode-btn" data-tip="列选模式：开启后直接拖动选择矩形块，Esc 退出">列选</button>
     </div>
-  </div>
+  </main>
 
   <!-- ============================ 工作目录侧栏（右侧、全局、跨所有模式） ============================ -->
   <aside class="workdir-sidebar hidden" id="workdir-sidebar" aria-label="工作目录">
@@ -122,7 +122,7 @@
   </aside>
 
   <!-- ============================ 状态栏 ============================ -->
-  <div class="status-bar">
+  <div class="status-bar" role="contentinfo" aria-label="文档状态">
     <span class="file-path" id="file-path"  data-tip="">未打开文件</span>
     <span class="file-state" id="file-state" aria-live="polite"></span>
     <span class="status-stats" id="status"></span>

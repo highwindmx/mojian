@@ -1,14 +1,53 @@
   /* ============================ 全局样式 ============================ */
+  /* ============================ 设计 Token（详见根目录 Design.md） ============================
+     分层：语义 token（--color-*）由各主题覆写；组件一律引用语义 token，不写裸色值。
+     新增子主题时，必须把下面这组语义 token 全部覆写一遍，否则会落到 light 的默认值。 */
   :root {
+    color-scheme: light;
+    accent-color: var(--color-primary);
+    scrollbar-color: #c4c9d0 transparent;   /* 滑块 / 轨道对比 ≥3:1，见 R6 */
+
+    /* 基础色 */
     --color-bg: #fafafa;
     --color-surface: #ffffff;
-    --color-border: #e5e7eb;
-    --color-border-strong: #d1d5db;
+    --color-border: #e5e7eb;              /* 装饰性分隔线，不用于控件边界 */
+    --color-border-strong: #8c929b;       /* 控件边界，实测对 surface 3.13:1 */
     --color-text: #1f2937;
     --color-muted: #6b7280;
     --color-primary: #2563eb;
+    --color-on-primary: #ffffff;          /* 主色底上的文字；dark 主题反转为深色 */
     --color-primary-soft: #dbeafe;
-    --radius: 6px;
+
+    /* 状态色（R4） */
+    --color-success: #15803d;
+    --color-warning: #b45309;
+    --color-danger: #dc2626;
+    --color-focus: #2563eb;               /* 焦点环，与主色解耦 */
+
+    /* 状态色浅底（R4） */
+    --color-warning-bg: #fef3c7;
+    --color-danger-bg: #fff5f5;
+
+    /* 圆角 / 动效（R7）：收敛为 2 / 4 / 6 / 10 / 999 五档，120 / 180ms 两档 */
+    --radius-xs: 2px;
+    --radius-sm: 4px;
+    --radius-md: 6px;
+    --radius-lg: 10px;
+    --radius-pill: 999px;
+    --motion-fast: 120ms;
+    --motion-normal: 180ms;
+
+    /* 层级（R5/R9）：与下方 z-index 注释块一致，避免散落裸数字 */
+    --z-tab-bar: 4;
+    --z-toolbar: 5;
+    --z-sidebar: 6;
+    --z-modal: 50;
+    --z-find: 55;
+    --z-toast: 60;
+    --z-tab-menu: 70;
+    --z-reveal: 1000;
+
+    --radius: var(--radius-md);           /* 兼容历史引用 */
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 1px 1px rgba(0, 0, 0, 0.04);
     /* 正文字号由「缩小/放大」按钮调整；只影响文字，不改卡片宽度与界面布局 */
     --editor-font-size: 16px;
@@ -175,10 +214,10 @@
     margin: 0 6px;
     color: var(--color-border-strong);
   }
-  .status-bar .file-state.saved { color: #15803d; }
-  .status-bar .file-state.dirty { color: #b45309; font-weight: 600; }
+  .status-bar .file-state.saved { color: var(--color-success); }
+  .status-bar .file-state.dirty { color: var(--color-warning); font-weight: 600; }
 
-  .status-bar #status.status-error { color: #dc2626; }
+  .status-bar #status.status-error { color: var(--color-danger); }
 
   /* PDF 模式：置底状态栏（低于页面；左 消息 / 中 页码 + 翻页 / 右 留白） */
   .pdf-status-bar {
@@ -190,7 +229,7 @@
     font-size: 12px;
   }
   .pdf-sb-left { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-fg); }
-  .pdf-sb-left.status-error { color: #dc2626; }
+  .pdf-sb-left.status-error { color: var(--color-danger); }
   .pdf-sb-center { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
   .pdf-sb-center .pdf-sb-sep { color: var(--color-muted); }
   .pdf-sb-center #pdf-page-info { color: var(--color-fg); min-width: 56px; text-align: left; }
@@ -238,7 +277,7 @@
     pointer-events: auto;
   }
   .toast.toast-error {
-    background: #dc2626;
+    background: var(--color-danger);
   }
 
   /* ===== 浮层层级规范（z-index scale）—— 调整任何浮层层级前先读 =====
@@ -1061,8 +1100,8 @@
     overflow: hidden;
   }
   .editor-gutter-line.changed {
-    color: #b45309;
-    background: #fef3c7;
+    color: var(--color-warning);
+    background: var(--color-warning-bg);
     font-weight: 600;
     border-radius: 2px;
   }
@@ -1208,7 +1247,7 @@
   /* Mermaid 渲染失败兜底：显示原始源码 + 错误提示，绝不再泄漏 mermaid 自带的 "Syntax error" 框 */
   .md-block.md-block-error {
     text-align: left;
-    background: #fff5f5;
+    background: var(--color-danger-bg);
     border: 1px dashed #e5484d;
     border-radius: 6px;
     padding: 10px 12px;
@@ -1471,7 +1510,7 @@
     font-variant-numeric: tabular-nums;
     box-sizing: border-box;
   }
-  .gutter-line.changed { color: #b45309; background: #fef3c7; font-weight: 600; }
+  .gutter-line.changed { color: var(--color-warning); background: var(--color-warning-bg); font-weight: 600; }
 
   /* Alt+Shift 拖动矩形选区：半透明蓝色块叠加在源码栏上 */
   .col-select-overlay {
@@ -1506,7 +1545,7 @@
   .editor-wrap.source .col-mode-btn,
   .editor-wrap.split .col-mode-btn { display: block; }
   .col-mode-btn:hover { color: var(--color-text); }
-  .col-mode-btn.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .col-mode-btn.active { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); }
 
   /* 废弃的语法高亮叠加层：必须 display:none。
      它会以 inset:0 铺满 .source-view-wrap，白色背景 + 1px 边框 + 圆角阴影盖住 24px 灰边，
@@ -1669,7 +1708,7 @@
     color: var(--color-muted);
   }
   .modal-card p.modal-warn {
-    color: #b45309;
+    color: var(--color-warning);
   }
   .modal-card p.modal-warn::before {
     content: "⚠ ";
@@ -1778,12 +1817,12 @@
   .modal-actions button.primary {
     background: var(--color-primary);
     border-color: var(--color-primary);
-    color: #fff;
+    color: var(--color-on-primary);
   }
 
   .modal-actions button.danger {
-    background: #dc2626;
-    border-color: #dc2626;
+    background: var(--color-danger);
+    border-color: var(--color-danger);
     color: #fff;
   }
 
@@ -2001,41 +2040,73 @@
   /* ============================ 主题：豆沙绿 / 养眼黄 / 暗色 ============================ */
   /* 豆沙绿（护眼背景） */
   [data-theme="sepia"] {
+    color-scheme: light;
     --color-bg: #d8f0d8;
     --color-surface: #c7edcc;
-    --color-border: #a9d8b0;
-    --color-border-strong: #8fc79a;
+    --color-border: #a9d8b0;              /* 装饰性分隔线 */
+    --color-border-strong: #4f7f59;       /* 控件边界 3.64:1 */
     --color-text: #1f3d24;
     --color-muted: #4a6b50;
-    --color-primary: #2f8f4e;
+    --color-primary: #237a3e;             /* 白字 5.35:1 */
+    --color-on-primary: #ffffff;
     --color-primary-soft: #b6e3c2;
+    --color-success: #1e6e38;
+    --color-warning: #7a5210;
+    --color-danger: #a91a1a;
+    --color-focus: #237a3e;
+    --color-warning-bg: #e3e0a6;
+    --color-danger-bg: #edc4c4;
+    scrollbar-color: #6f9d78 transparent;
     --shadow: 0 1px 3px rgba(31, 61, 36, 0.10), 0 1px 2px rgba(31, 61, 36, 0.08);
   }
   /* 养眼黄 */
   [data-theme="yellow"] {
+    color-scheme: light;
     --color-bg: #fbf7e3;
     --color-surface: #faf9de;
     --color-border: #e8e2bf;
-    --color-border-strong: #d8cf9a;
+    --color-border-strong: #8e7f37;       /* 3.75:1 */
     --color-text: #4a3f1f;
     --color-muted: #7a6b3f;
-    --color-primary: #c08a2d;
+    --color-primary: #96690f;             /* 白字 4.86:1 */
+    --color-on-primary: #ffffff;
     --color-primary-soft: #f0e6bf;
+    --color-success: #15803d;
+    --color-warning: #8a5f13;
+    --color-danger: #b91c1c;
+    --color-focus: #8a5f13;
+    --color-warning-bg: #f0e6bf;
+    --color-danger-bg: #f2dede;
+    scrollbar-color: #a89a55 transparent;
     --shadow: 0 1px 3px rgba(74, 63, 31, 0.10), 0 1px 2px rgba(74, 63, 31, 0.08);
   }
   /* 暗色 */
   [data-theme="dark"] {
+    color-scheme: dark;
     --color-bg: #0f1115;
     --color-surface: #1a1d23;
     --color-border: #2a2f37;
-    --color-border-strong: #3a414b;
+    --color-border-strong: #6b7685;       /* 3.66:1 */
     --color-text: #e6e8eb;
     --color-muted: #9aa3ad;
-    --color-primary: #6aa6ff;
+    --color-primary: #6aa6ff;             /* 保留亮蓝强调色 */
+    --color-on-primary: #0f1115;          /* 按钮文字反转为深色：7.66:1 */
     --color-primary-soft: #27374d;
+    --color-success: #4ade80;
+    --color-warning: #fbbf24;
+    --color-danger: #f87171;
+    --color-focus: #79b0ff;
+    --color-warning-bg: #3a3218;
+    --color-danger-bg: #3a2020;
+    scrollbar-color: #6b7685 transparent;
     --shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.3);
   }
   [data-theme="dark"] dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+  /* dark 主题主色是亮蓝 #6aa6ff、按钮文字用深色，checkbox 对勾也必须同步反转，
+     否则白勾在亮蓝底上仅 2.47:1（R1）。SVG 是 data URI 无法用 currentColor，故整条覆写。 */
+  [data-theme="dark"] #toolbar-settings .tb-assoc-check input:checked {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.3l2.8 2.7L12 5' fill='none' stroke='%230f1115' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
   [data-theme="dark"] .toast { background: #2a2f37; }
   [data-theme="dark"] .editor code,
   [data-theme="dark"] .editor pre { background: #20242b; }
@@ -2077,12 +2148,12 @@
   .toolbar button.primary {
     background: var(--color-primary);
     border-color: var(--color-primary);
-    color: #fff;
+    color: var(--color-on-primary);
   }
   /* 有未保存修改时，保存按钮高亮提示（配合 pdf.js 的 updateSaveState） */
   .toolbar button.primary.dirty {
     box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.35);
-    border-color: #dc2626;
+    border-color: var(--color-danger);
   }
   .toolbar button.primary.dirty::after {
     content: " *";
@@ -2742,7 +2813,7 @@
     font-size: 13px;
   }
   .slides-bar button:hover { background: var(--color-primary-soft); }
-  .slides-bar button.primary { background: var(--color-primary); border-color: var(--color-primary); color: #ffffff; }
+  .slides-bar button.primary { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); }
   .slides-bar button.primary:hover { filter: brightness(1.08); }
   .slides-bar .divider { width: 1px; height: 20px; background: var(--color-border); margin: 0 4px; }
   .slides-bar #slides-indicator {
@@ -2959,3 +3030,86 @@
 .cmp-chg-ins { background: #86efac; border-radius: 2px; }
 /* 「跳到上一处 / 下一处」的落点高亮 */
 .cmp-row.cmp-focus { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+
+  /* =====================================================================
+   * 设计系统 R2/R4/R6/R7/R8 —— 统一兜底层（追加在最后，覆盖前面同类规则）
+   * 详见根目录 Design.md。所有规则只用语义 token，随主题自动切换。
+   * ===================================================================== */
+
+  /* ---- R2：统一键盘焦点环 ----
+     :focus-visible 只在键盘操作时出现，不会让鼠标点击冒出焦点框。
+     :where() 零特异性，不压过组件自己的 focus 样式；编辑画布有意不画环。 */
+  :where(button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])):focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  /* 编辑画布 / 源码视图：已有整块边框与 caret 反馈，去掉焦点环避免双线 */
+  :where(#editor, #source-view, .cm-content, .pdf-sb-center #pdf-page-jump):focus-visible {
+    outline: none;
+  }
+  /* 输入框类：保留原有 focus 边框反馈，但补一圈焦点环保证非文本可见性 */
+  :where(.modal-card input[type="text"], .modal-card select.modal-select,
+         .app-header .header-select, .find-bar input[type="text"]):focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 1px;
+  }
+
+  /* ---- R4：状态色 token 化（替换散落的硬编码语义色） ---- */
+  .status-bar .file-state.saved { color: var(--color-success); }
+  .status-bar .file-state.dirty { color: var(--color-warning); }
+  .status-bar #status.status-error,
+  .pdf-sb-left.status-error,
+  .toast.toast-error { color: var(--color-text); }   /* 错误 toast 是深底白字，保持可读 */
+  .toast.toast-error { background: var(--color-danger); color: var(--color-surface); }
+  .gutter-line.changed { color: var(--color-warning); background: var(--color-warning-bg); }
+  .col-mode-btn.active { box-shadow: 0 0 0 2px var(--color-primary-soft); }
+
+  /* ---- R5：控件边界用强边框，分隔线仍用弱边框 ---- */
+  :where(.header-btn, .header-select, .modal-card input[type="text"],
+         .modal-card select.modal-select, .app-header .header-select,
+         .set-select, .modal-card button, .find-bar .fb-field):where(:not([disabled])) {
+    border-color: var(--color-border-strong);
+  }
+
+  /* ---- R6：滚动条主题化（滑块与轨道对比 ≥3:1，各主题已覆写 scrollbar-color） ---- */
+  :where(html, body, .editor-wrap, .source-view-wrap, .workdir-list,
+         .md-outline-list, .modal-card, .pdf-sidebar, .source-hl) {
+    scrollbar-color: inherit;
+  }
+
+  /* ---- R7：圆角与动效数值收敛（组件级覆写为 token） ---- */
+  :where(.tab, .header-btn, .tb-btn, .modal-card button, .set-btn, .col-mode-btn) {
+    border-radius: var(--radius-md);
+  }
+  :where(.set-group, .modal-card, .tb-dropdown, .tab-menu, .fav-menu) {
+    border-radius: var(--radius-lg);
+  }
+  :where(.dirty-dot, .tab-dot, .tab-star) { border-radius: var(--radius-pill); }
+  :where(.set-switch .set-slider) { border-radius: var(--radius-pill); }
+
+  /* ---- R8：减少动效 ----
+     只关掉位移 / 缩放 / 旋转，保留颜色过渡（颜色变化不会诱发前庭不适）。 */
+  @media (prefers-reduced-motion: reduce) {
+    :where(.toast, .mtip, .set-slider, .reveal-overlay, .slides-bar button,
+           .tab, .tb-dropdown, .modal-card, .pdf-page-box) {
+      transition-property: color, background-color, border-color, opacity !important;
+      animation: none !important;
+    }
+  }
+  /* ---- R8：Forced Colors Mode（Windows 高对比度）----
+     系统在强制色模式下会移除 box-shadow / 渐变，用系统色关键词重建控件边界与焦点环。 */
+  @media (forced-colors: active) {
+    :where(.header-btn, .header-select, .tab, .set-btn, .modal-card button,
+           input, textarea, select, .find-bar .fb-field) {
+      border: 1px solid ButtonText;
+      forced-color-adjust: auto;
+    }
+    :where(.tab.active, .set-switch input:checked + .set-slider) {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+    :where(button, a[href], input, select, textarea, [tabindex]):focus-visible {
+      outline: 2px solid Highlight;
+    }
+    .dirty-dot, .tab-dot { forced-color-adjust: none; background: Highlight; }
+  }

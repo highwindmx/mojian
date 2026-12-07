@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>design probe</title>
+<link rel="stylesheet" href="../../src/styles.css">
+<style>
+  /* 探针专用：不污染真实样式，仅提供测试锚点 */
+  #probe-anchor { position: fixed; top: -9999px; }
+  .probe-btn {
+    background: var(--color-primary);
+    color: var(--color-on-primary);
+    border: 1px solid var(--color-border-strong);
+    padding: 8px 12px;
+  }
+</style>
+</head>
+<body>
+<div id="probe-anchor">
+  <button class="probe-btn" id="probe-btn">测试按钮</button>
+  <input type="text" id="probe-input" class="set-select" style="border:1px solid var(--color-border-strong)">
+  <div class="status-bar"><span class="file-state saved" id="probe-saved">已保存</span><span class="file-state dirty" id="probe-dirty">未保存</span></div>
+</div>
+<script>
+function lum(rgb) {
+  const c = rgb.match(/[\d.]+/g).slice(0,3).map(x => {
+    const v = parseFloat(x)/255;
+    return v <= 0.04045 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4);
+  });
+  return 0.2126*c[0] + 0.7152*c[1] + 0.0722*c[2];
+}
+function cr(a,b) {
+  const l1=lum(a), l2=lum(b);
+  return ((Math.max(l1,l2)+0.05)/(Math.min(l1,l2)+0.05)).toFixed(2);
+}
+const out = {};
+["light","sepia","yellow","dark"].forEach(function(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  const cs = getComputedStyle(document.body);
+  const btn = document.getElementById("probe-btn");
+  const bcs = getComputedStyle(btn);
+  const inp = document.getElementById("probe-input");
+  const ics = getComputedStyle(inp);
+  out[theme] = {
+    colorScheme: cs.colorScheme,
+    accent: cs.accentColor,
+    scrollbar: cs.scrollbarColor,
+    primary: bcs.backgroundColor,
+    onPrimary: bcs.color,
+    btnContrast: cr(bcs.color, bcs.backgroundColor),
+    border: ics.borderColor,
+    surface: cs.getPropertyValue("--color-surface").trim(),
+    success: getComputedStyle(document.getElementById("probe-saved")).color,
+    warning: getComputedStyle(document.getElementById("probe-dirty")).color,
+    focusRing: cs.getPropertyValue("--color-focus").trim(),
+    radius: bcs.borderRadius,
+    motion: cs.getPropertyValue("--motion-fast").trim()
+  };
+});
+document.documentElement.setAttribute("data-diag", JSON.stringify(out));
+</script>
+</body>
+</html>
