@@ -111,6 +111,28 @@ FILES[NOTE_PATH] = {
 // 显式列出：unsaved 副本只供 backuprestore 场景按 manifest 恢复，不参与默认会话恢复
 const OPEN_TABS = ["D:/文档/甲.md", "D:/文档/乙.txt", "D:/文档/丙.html"];
 
+/* 渲染侧行号 + GFM 任务清单场景：复刻用户 todo.md 的结构——
+   标题段落 → 有序列表（一项一行）→ 独立段落 → 另一个有序列表 → 任务清单 */
+const TODO_PATH = "D:/文档/todo.md";
+FILES[TODO_PATH] = {
+  path: TODO_PATH, kind: "markdown",
+  content: [
+    "**阅画**：", "",
+    "1.  可否把 AiPlugin 和 EmbedPlugin 整合一下？",
+    "2.  本地相似图有无快速跳过明显不相似的？",
+    "3.  下方相似图可否加个右键菜单快速比较？", "",
+    "把右下角标注工具属性调节都改成右键菜单吧", "",
+    "**墨笺**", "",
+    "1.  分栏左边的行数为何不完全显示？",
+    "2.  是否支持加入类 todo list 的勾选框？", "",
+    "- [ ] 未完成任务", "",
+    "- [x] 已完成任务", "",
+    "- [ ] 第三项",
+    ""
+  ].join("\n"),
+  encoding: "utf-8", bom: "", line_ending: "lf", read_only: false,
+};
+
 /* PDF 标签验证只测 app.js 的标签管理（切换重建 / 脏确认 / 标签栏可见性），
    用 stub 顶掉 pdf.js，避免把第三方 PDF 解析的复杂度混进来。 */
 const PDF_STUB = `<script>
@@ -158,6 +180,7 @@ function buildPage(mode) {
     : mode === "prettyhtml" ? ["D:/文档/结构.html"]
     : mode === "findv2" ? ["D:/文档/查找.md"]
     : mode === "statusbar" ? ["D:/文档/甲.md"]
+    : mode === "tasklist" ? [TODO_PATH]
     : mode === "pasteimage" ? ["D:/文档/甲.md"]
     : mode === "compare" ? ["D:/文档/旧甲.txt", "D:/文档/新甲.txt", "D:/文档/旧版.md", "D:/文档/新版.md"]
     : OPEN_TABS;
@@ -221,7 +244,20 @@ function buildPage(mode) {
           }
           return Promise.resolve(f);
         }
-        if (cmd === "save_file") { window.__SAVES__.push(args); return Promise.resolve(null); }
+        if (cmd === "save_file") {
+          window.__SAVES__.push(args);
+          // 落盘后登记到 mock 文件表：另存为会在新标签里重新读取该路径
+          FILES[args.path] = {
+            path: args.path,
+            kind: args.kind,
+            content: args.content,
+            encoding: args.encoding || "utf-8",
+            bom: args.bom || "",
+            line_ending: args.lineEnding || "lf",
+            read_only: false
+          };
+          return Promise.resolve(null);
+        }
         if (cmd === "save_unsaved_backup") {
           window.__BACKUPS__.push(args);
           return Promise.resolve("C:/Temp/mojian/unsaved/backup.txt");
@@ -914,6 +950,7 @@ ${mode === "pdf" ? PDF_STUB : ""}
         encoding: $("encoding-select").value,
         saves: window.__SAVES__.length,
         opens: (window.__OPEN_ENCS__ || []).length,
+        tabs: document.querySelectorAll("#tab-list .tab").length,
         saveDialogs: window.__SAVE_DIALOGS__ || 0
       };
 
@@ -951,6 +988,9 @@ ${mode === "pdf" ? PDF_STUB : ""}
         encoding: $("encoding-select").value,
         source: $("source-view").value,
         opens: (window.__OPEN_ENCS__ || []).length,
+        lastOpen: ((window.__OPEN_ENCS__ || []).slice(-1)[0] || {}).path || "",
+        tabs: Array.prototype.map.call(document.querySelectorAll("#tab-list .tab-label"), function (x) { return x.textContent; }),
+        filePath: ($("file-path") || {}).textContent,
         dialogHidden: !modalOpen($("saveas-encoding-dialog"))
       };
 
@@ -1006,7 +1046,13 @@ ${mode === "pdf" ? PDF_STUB : ""}
         bomApplied: S.afterPick.last.bom === "utf-16be",
         contentFromMemory: /乙第一行/.test(S.afterPick.last.content || ""),
         originalUntouched: (window.__SAVES__ || []).every(function (v) { return !/乙\.txt/.test(v.path || ""); }),
-        noReread: S.afterPick.opens === S.before.opens,
+        // 另存副本：新文件在新标签打开，原标签（乙.txt）保留不动
+        copyOpenedInNewTab: S.afterPick.tabs.length === S.before.tabs + 1 &&
+          S.afterPick.tabs.indexOf("转码目标.txt") >= 0 &&
+          S.afterPick.tabs.indexOf("乙.txt") >= 0 &&
+          /转码目标\.txt/.test(S.afterPick.filePath || ""),
+        rereadNewPathOnly: S.afterPick.opens === S.before.opens + 1 &&
+          /转码目标\.txt/.test(S.afterPick.lastOpen || ""),
         contentNotOverwritten: /乙第一行/.test(S.afterPick.source || ""),
         dropdownSynced: S.afterPick.encoding === "utf-16be",
         dialogClosed: S.afterPick.dialogHidden === true,
@@ -1041,6 +1087,69 @@ ${mode === "pdf" ? PDF_STUB : ""}
       B.checks.statusMentionsRestore = /已自动恢复/.test(B.detail.status || "");
       B.checks.noJsErrors = (window.__PAGE_ERRORS__ || []).length === 0;
       document.documentElement.setAttribute("data-diag", JSON.stringify(B));
+      return;
+    }
+
+    // 渲染侧行号逐列表项标号 + GFM 任务清单勾选框（可点、往返保真、工具栏可加）
+    if (MODE === "tasklist") {
+      var T = { checks: {}, detail: {} };
+      await wait(900);
+      var tg = $("editor-gutter"), ted = $("editor");
+      T.checks.gutterVisible = tg.classList.contains("visible");
+      var tnums = Array.prototype.map.call(tg.querySelectorAll(".editor-gutter-line"),
+        function (n) { return n.textContent; });
+      T.detail.numbers = tnums;
+      // 期望：标题 1 / 有序列表 3-5 / 段落 7 / 标题 9 / 有序列表 11-12 / 任务清单 14,16,18
+      T.detail.editorHtml = ted.innerHTML.slice(0, 400);
+      T.detail.changedChips = Array.prototype.map.call(tg.querySelectorAll(".editor-gutter-line"),
+        function (n) { return n.textContent + (n.classList.contains("changed") ? "*" : ""); });
+      T.checks.lineNumbersPerListItem = tnums.join(",") === "1,3,4,5,7,9,11,12,14,16,18";
+      // 刚打开、什么都没改：不许有一行被误标成"已改动"
+      T.checks.noSpuriousChanged = T.detail.changedChips.every(function (x) { return x.indexOf("*") < 0; });
+      var chips = ted.querySelectorAll(".md-task");
+      T.detail.taskChips = chips.length;
+      T.checks.taskRendered = chips.length === 3;
+      T.checks.taskInitState = chips.length === 3 && chips[0].getAttribute("data-md-task") === "0"
+        && chips[1].getAttribute("data-md-task") === "1";
+      T.checks.taskNoNativeInput = ted.querySelectorAll('input[type="checkbox"]').length === 0;
+      // 点第一个勾选框 → 勾上并标未保存
+      chips[0].click();
+      await wait(150);
+      T.detail.afterClick = chips[0] ? chips[0].getAttribute("data-md-task") : null;
+      T.checks.clickToggles = !!chips[0] && chips[0].getAttribute("data-md-task") === "1"
+        && chips[0].classList.contains("checked");
+      T.checks.clickMarksDirty = /未保存/.test(($("file-state") || {}).textContent || "");
+      // 保存 → 写回的 .md 仍是 GFM 任务清单
+      var svBefore = window.__SAVES__.length;
+      document.querySelector('#toolbar [data-action="save"]').click();
+      await wait(600);
+      var written = (window.__SAVES__[svBefore] || {}).content || "";
+      T.detail.savedMd = written;
+      // 模板字面量会吃掉 \[ 的反斜杠，这里一律用 indexOf 比对，避免正则变成字符类
+      T.checks.saveKeepsChecked = written.indexOf("[x] 未完成任务") >= 0;
+      T.checks.saveKeepsUnchecked = written.indexOf("[ ] 第三项") >= 0;
+      T.checks.saveKeepsListText = /是否支持加入类 todo list 的勾选框/.test(written);
+      T.checks.saveNoZeroWidthLeak = written.indexOf(String.fromCharCode(0x200b)) < 0;
+      // 工具栏「任务清单」：普通列表项 → 任务项
+      var secondOl = ted.querySelectorAll("ol")[1];
+      var firstLi = secondOl ? secondOl.querySelector("li") : null;
+      if (firstLi) {
+        var rr = document.createRange();
+        rr.selectNodeContents(firstLi);
+        rr.collapse(true);
+        var s2 = window.getSelection();
+        s2.removeAllRanges(); s2.addRange(rr);
+      }
+      var beforeCount = ted.querySelectorAll(".md-task").length;
+      var taskBtn = document.querySelector('#toolbar [data-action="task"]');
+      T.detail.taskBtn = !!taskBtn;
+      if (taskBtn) taskBtn.click();
+      await wait(250);
+      T.detail.afterToolbar = ted.querySelectorAll(".md-task").length;
+      T.checks.toolbarAddsTask = !!taskBtn && ted.querySelectorAll(".md-task").length === beforeCount + 1;
+      T.detail.errors = window.__PAGE_ERRORS__ || [];
+      T.checks.noJsErrors = (window.__PAGE_ERRORS__ || []).length === 0;
+      document.documentElement.setAttribute("data-diag", JSON.stringify(T));
       return;
     }
 

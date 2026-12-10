@@ -858,18 +858,19 @@ pub fn open_new_instance(
     Ok(())
 }
 
-/// 返回启动时通过命令行参数传入、需要打开的本地文件路径（文件关联 / 打开方式场景）。
+/// 解析命令行参数里的首个「可打开」文件（文件关联 / 打开方式场景）。
 /// Windows 双击已关联的文件时，系统把路径作为 argv 传给 exe，Tauri 不会自动打开。
 /// - 明确支持的类型：直接放行；
 /// - 未知后缀：读文件头做文本嗅探，是文本才放行（前端按只读打开），二进制一律跳过，
 ///   避免双击 .exe / .png 时启动墨笺还弹一堆乱码。
-/// 兼容以 file:// 形式传入的路径（剥离前缀与多余斜杠）。
-#[tauri::command]
-pub fn get_initial_file() -> Option<String> {
+/// 兼容以 file:// 形式传入的路径（剥离前缀与多余斜杠）与带引号的路径。
+/// 同时供单实例交接复用（见 single_instance.rs）。
+pub fn initial_file() -> Option<String> {
     for arg in std::env::args().skip(1) {
-        let path = match arg.strip_prefix("file://") {
+        let raw = arg.trim().trim_matches('"');
+        let path = match raw.strip_prefix("file://") {
             Some(s) => s.strip_prefix('/').unwrap_or(s).to_string(),
-            None => arg.clone(),
+            None => raw.to_string(),
         };
         if !std::path::Path::new(&path).is_file() {
             continue;
@@ -884,6 +885,18 @@ pub fn get_initial_file() -> Option<String> {
         }
     }
     None
+}
+
+/// 返回启动时需要打开的本地文件路径（命令形式，逻辑见 `initial_file`）。
+#[tauri::command]
+pub fn get_initial_file() -> Option<String> {
+    initial_file()
+}
+
+/// 取走主实例缓冲的「交给本窗口打开」的路径（单实例交接，前端启动时取一次）。
+#[tauri::command]
+pub fn take_pending_open() -> Vec<String> {
+    crate::single_instance::take_pending()
 }
 
 /// 不依赖外部 crate 的 base64 编码实现（标准字母表，输出含 '=' 填充）。

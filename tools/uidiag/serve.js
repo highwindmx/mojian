@@ -98,7 +98,20 @@ function buildPage(mode) {
           if (!f) return Promise.reject(new Error("no such file: " + args.path));
           return Promise.resolve(f);
         }
-        if (cmd === "save_file") { window.__SAVES__.push(args); return Promise.resolve(null); }
+        if (cmd === "save_file") {
+          window.__SAVES__.push(args);
+          // 落盘后登记到 mock 文件表：另存为会在新标签里重新读取该路径
+          FILES[args.path] = {
+            path: args.path,
+            kind: args.kind,
+            content: args.content,
+            encoding: args.encoding || "utf-8",
+            bom: args.bom || "",
+            line_ending: args.lineEnding || "lf",
+            read_only: false
+          };
+          return Promise.resolve(null);
+        }
         if (cmd === "save_file_bytes") { window.__BYTES__ = (window.__BYTES__||[]); window.__BYTES__.push(args); return Promise.resolve({ path: args.path, kind: "png" }); }
         if (cmd === "read_image_base64") return Promise.resolve({ mime: "image/png", data: ${JSON.stringify(PNG_B64)} });
         if (cmd === "save_unsaved_backup") return Promise.resolve("C:/Temp/mojian/unsaved/backup.txt");

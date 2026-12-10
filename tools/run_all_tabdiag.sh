@@ -2,7 +2,7 @@
 # 跑全部 tabdiag 场景，输出每个场景的断言通过数
 OUT="$1"
 : > "$OUT"
-for m in multi single settings typeset readmeprobe textwidth notecolor pdf fav encoding saveasenc backuprestore mdgutter features cm6live gutteralign workdir workdirnarrow compare findv2 statusbar prettyhtml pasteimage codehl jsonc mdsavejson cm6off cm6probe hardbreak gutterdiag tabkey; do
+for m in multi single settings typeset readmeprobe textwidth notecolor pdf fav encoding saveasenc backuprestore mdgutter features cm6live gutteralign workdir workdirnarrow compare findv2 statusbar prettyhtml pasteimage codehl jsonc mdsavejson cm6off cm6probe hardbreak gutterdiag tabkey tasklist; do
   sh tools/run_tabdiag.sh "$m" > tools/_one.json 2>/dev/null
   python3 - "$m" "$OUT" <<'PY'
 import sys, json, io

@@ -79,6 +79,7 @@
     tabSize: 4,            // Tab 宽度 2 / 4 / 8
     useTabs: false,        // 缩进用制表符（true）还是空格（false）
     newFileEol: "system",  // 新文件行尾：system(跟随系统) | lf | crlf | cr；打开已有文件始终按文件自身
+    openInExisting: true,  // 双击关联文件：true=交给已运行的窗口开标签；false=开新窗口（Rust 侧读此键决策）
     sourceSplit: false,    // 源码分栏模式（左渲染右源码）
     toolbarVisible: true,
     backupOnClose: true,   // 关闭未保存文件时是否在系统临时目录留副本（设置 → 其他）
@@ -150,6 +151,7 @@
     insertOrderedList:   { name:"编号", kind:"cmd", value:"insertOrderedList", title:"加数字列表", svg:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="10" y1="6" x2="20" y2="6"/><line x1="10" y1="12" x2="20" y2="12"/><line x1="10" y1="18" x2="20" y2="18"/><text x="2" y="8" font-size="7" fill="currentColor" stroke="none">1</text><text x="2" y="14" font-size="7" fill="currentColor" stroke="none">2</text><text x="2" y="20" font-size="7" fill="currentColor" stroke="none">3</text></svg>' },
     indent:     { name:"缩进", kind:"cmd", value:"indent", title:"向右缩进（先选中内容）", svg:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="5" x2="21" y2="5"/><line x1="9" y1="12" x2="21" y2="12"/><line x1="3" y1="19" x2="21" y2="19"/><polyline points="3 9 7 12 3 15"/></svg>' },
     outdent:    { name:"退一级", kind:"cmd", value:"outdent", title:"向左缩进（先选中内容）", svg:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="5" x2="21" y2="5"/><line x1="9" y1="12" x2="21" y2="12"/><line x1="3" y1="19" x2="21" y2="19"/><polyline points="7 9 3 12 7 15"/></svg>' },
+    task:       { name:"任务清单", kind:"action", value:"task", title:"加待办勾选框（仅 Markdown）", mdOnly:true, svg:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="6.5" height="6.5" rx="1.4"/><polyline points="4.4 7.7 6 9.3 8.3 5.9"/><line x1="13" y1="7.8" x2="21" y2="7.8"/><rect x="3" y="13.5" width="6.5" height="6.5" rx="1.4"/><line x1="13" y1="16.8" x2="21" y2="16.8"/></svg>' },
     BLOCKQUOTE: { name:"引用块", kind:"block", value:"BLOCKQUOTE", title:"引用块", svg:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 7h4v6H7v2H5V9a2 2 0 0 1 2-2zm8 0h4v6h-4v2h-2V9a2 2 0 0 1 2-2z" transform="scale(0.9) translate(1 1)"/></svg>' },
     link:       { name:"链接", kind:"action", value:"link", title:"插入/编辑链接", svg:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/></svg>' },
     image:      { name:"图片", kind:"action", value:"image", title:"插入图片", svg:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 16l-5-5L5 20"/></svg>' },
@@ -180,7 +182,7 @@
     "__divider__",
     "H1","H2","H3","H4","H5","H6",
     "__divider__",
-    "insertUnorderedList","insertOrderedList","indent","outdent","BLOCKQUOTE","link",
+    "insertUnorderedList","insertOrderedList","task","indent","outdent","BLOCKQUOTE","link",
     "__divider__",
     "image","video","table","code","hr","emoji",
     "__divider__",
@@ -246,6 +248,8 @@
       if (cfg.hidden[token] && !item.keep && item.kind !== "zoomlabel") return;
       // Markdown 下隐藏"存不进 .md"的按钮（下划线/颜色/视频，htmlOnly:true），打开 HTML 时恢复显示
       if (md && item.htmlOnly) return;
+      // 反向：任务清单是 GFM 语法，只有 Markdown 文档才有意义
+      if (!md && item.mdOnly) return;
       // JSON 表格视图：仅保留文件/视图类按钮
       if (isJson && !JSON_ALLOWED[token]) return;
       // 纯文本视图：只留文件/查找/缩放/换行；只读文件不提供「保存」（但可另存为副本）
@@ -312,6 +316,10 @@
       }
       toolbar.appendChild(btn);
     });
+    // 分栏 / 原文按钮的按下态由全局模式变量决定，重渲会丢掉 button 上的 active：
+    // 打开文件、另存为、切标签都会重渲工具栏，不在这里补一次就会出现
+    // 「画布已经是分栏，按钮却没按下」的错位。
+    setSourceBtnActive();
     updateNavButtons();
     refreshDirtyMark();   // 重渲后恢复「保存」按钮角标的显隐状态
   }
@@ -660,6 +668,8 @@
     if (ne) ne.value = c.defaultEncoding || "";
     const neol = document.getElementById("sel-new-eol");
     if (neol) neol.value = c.newFileEol || "system";
+    const om = document.getElementById("sel-open-mode");
+    if (om) om.value = c.openInExisting === false ? "window" : "tab";
   }
 
   (function bindTypeset() {
@@ -688,6 +698,11 @@
     if (ne) ne.addEventListener("change", function () { saveConfig({ defaultEncoding: ne.value }); });
     const neol = document.getElementById("sel-new-eol");
     if (neol) neol.addEventListener("change", function () { saveConfig({ newFileEol: neol.value }); });
+    // 双击关联文件落在哪里：写入配置后由 Rust 启动阶段读取（下次双击即生效）
+    const om = document.getElementById("sel-open-mode");
+    if (om) om.addEventListener("change", function () {
+      saveConfig({ openInExisting: om.value === "tab" });
+    });
     const reset = document.getElementById("typeset-reset");
     if (reset) reset.addEventListener("click", function () {
       afterTypesetChange({
@@ -1276,6 +1291,10 @@
   }
   window.__mjRefreshTabDirty = function () {
     try { updateTabDirtyDot(viewerDirty("pdf")); } catch (e) {}
+  };
+  // PDF 模块另存为后把新文件另开一个标签（原 PDF 标签保持不动）
+  window.__mjOpenSavedFileInTab = function (path) {
+    return openPathInTab(path);
   };
   function addTabObject(o) {
     const t = {
@@ -2217,6 +2236,57 @@
     runCommand("formatBlock", "<" + target + ">");
   }
 
+  /** 工具栏「任务清单」：光标所在列表项在普通项 ↔ GFM 任务项之间来回切换。
+      不在列表里就先转成圆点列表，省掉「先建列表再套勾选框」两步。 */
+  function caretListItem() {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return null;
+    let n = sel.anchorNode;
+    if (!n) return null;
+    if (n.nodeType === Node.TEXT_NODE) n = n.parentElement;
+    while (n && n !== editor) {
+      if (n.nodeName === "LI") return n;
+      n = n.parentElement;
+    }
+    return null;
+  }
+
+  function toggleTaskItem() {
+    editor.focus();
+    let li = caretListItem();
+    if (!li) {
+      runCommand("insertUnorderedList");
+      li = caretListItem();
+      if (!li) return;
+    }
+    // 松列表的 li 里包着 <p>，勾选框要落在文字所在的那层
+    const host = (li.firstElementChild && li.firstElementChild.nodeName === "P")
+      ? li.firstElementChild : li;
+    const existing = host.querySelector(":scope > .md-task");
+    if (existing) {
+      const next = existing.nextSibling;
+      existing.remove();
+      // 去掉为勾选框补的那个前导空格，恢复纯文本列表项
+      if (next && next.nodeType === Node.TEXT_NODE) {
+        next.textContent = next.textContent.replace(/^\s+/, "");
+      }
+    } else {
+      const span = document.createElement("span");
+      span.className = "md-task";
+      span.setAttribute("data-md-task", "0");
+      span.setAttribute("role", "checkbox");
+      span.setAttribute("aria-checked", "false");
+      span.setAttribute("contenteditable", "false");
+      span.textContent = "\u200b";
+      host.insertBefore(span, host.firstChild);
+      const next = span.nextSibling;
+      if (!(next && next.nodeType === Node.TEXT_NODE && /^\s/.test(next.textContent))) {
+        host.insertBefore(document.createTextNode(" "), next);
+      }
+    }
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
   function getCurrentBlockTag() {
     const sel = window.getSelection();
     if (!sel || !sel.anchorNode) return null;
@@ -2748,7 +2818,7 @@
    * 导出与自动保存
    * ===================================================================== */
   function buildExportDocument() {
-    const content = serializedEditorHtml(true);
+    const content = taskChipsToInputs(serializedEditorHtml(true));
     // 网页标题跟随当前文件名（无文件时退回"导出文档"）
     let pageTitle = "导出文档";
     if (currentFile && currentFile.path) {
@@ -2883,7 +2953,7 @@
     // 只保留「更改编码另存」：按默认编码另存 = 直接点主按钮，菜单里再放一份是冗余。
     const items = [
       { label: "更改编码另存", desc: "先选编码 / BOM，再选路径", mode: "pick",
-        fn: function () { saveFileAs({ pickEncoding: true }); } },
+        fn: function () { saveFileAs({ pickEncoding: true, openInNewTab: true }); } },
     ];
     items.forEach(function (it) {
       const row = document.createElement("button");
@@ -3936,6 +4006,21 @@
         return "\n\n```" + lang + "\n" + src + "\n```\n\n";
       },
     });
+    // GFM 任务清单：`- [ ] x` / `- [x] x`。marked 渲染成 <input type=checkbox disabled>，
+    // 经 renderTaskItems 换成可点的 <span class="md-task">；这里把它写回 [ ]/[x]，
+    // 否则 turndown 会把 checkbox 整个丢掉、勾选状态在保存时无声消失。
+    turndownService.addRule("gfmTask", {
+      filter: function (node) {
+        return node.nodeName === "SPAN" && node.classList && node.classList.contains("md-task");
+      },
+      replacement: function (content, node) {
+        const mark = node.getAttribute("data-md-task") === "1" ? "[x]" : "[ ]";
+        const nb = node.nextSibling;
+        // 后面本来就有空白（marked 输出 `<input> 文案`）时不重复加空格
+        const hasSpace = !!(nb && nb.nodeType === 3 && /^\s/.test(nb.textContent));
+        return mark + (hasSpace ? "" : " ");
+      },
+    });
     // GFM 表格：整表直接转写，避免 turndown 默认行为丢失结构
     turndownService.addRule("gfmTable", {
       filter: "table",
@@ -4068,8 +4153,38 @@
   }
 
   /** 载入 / 同步后统一收尾：渲染动态块 + 关闭代码拼写 */
+  /** GFM 任务清单：marked 把 `- [ ] 文案` 渲染成 <li><input type="checkbox" disabled>。
+      原生 input 在 contenteditable 里既点不动、turndown 存盘时还会把状态丢掉，
+      统一换成可点的 .md-task 标记（内容放一个零宽空格，避免被 turndown 判为空节点而整块忽略）。 */
+  function renderTaskItems(root) {
+    if (!root) return 0;
+    const inputs = root.querySelectorAll('input[type="checkbox"]');
+    if (!inputs.length) return 0;
+    Array.prototype.forEach.call(inputs, function (inp) {
+      const checked = inp.hasAttribute("checked") || inp.checked === true;
+      const span = document.createElement("span");
+      span.className = "md-task" + (checked ? " checked" : "");
+      span.setAttribute("data-md-task", checked ? "1" : "0");
+      span.setAttribute("role", "checkbox");
+      span.setAttribute("aria-checked", checked ? "true" : "false");
+      span.setAttribute("contenteditable", "false");
+      span.textContent = "\u200b";
+      if (inp.parentNode) inp.parentNode.replaceChild(span, inp);
+    });
+    return inputs.length;
+  }
+
+  /** 切换一个任务项的勾选状态（点击勾选框 / 工具栏按钮共用） */
+  function setTaskChecked(span, checked) {
+    if (!span) return;
+    span.setAttribute("data-md-task", checked ? "1" : "0");
+    span.setAttribute("aria-checked", checked ? "true" : "false");
+    span.classList.toggle("checked", checked);
+  }
+
   function refreshAfterRender() {
     invalidateSplitMap(); // 编辑区 DOM 整体重建（打开文件/撤销重做）后映射失效
+    renderTaskItems(editor);
     renderMdDynamicBlocks(editor).catch(function () {});
     applySpellcheckExceptions(editor);
   }
@@ -4212,7 +4327,7 @@
     if (lower.endsWith(".pdf")) {
       if (window.__epubActive) exitEpub();   // 若当前在 EPUB 模式，先退出避免双视图叠加（epub-root 残留会压扁 PDF）
       if (window.__pdfActive && window.PDFApp) window.PDFApp.close();
-      if (window.PDFApp) window.PDFApp.open(path);
+      if (window.PDFApp) await window.PDFApp.open(path);   // 等加载完成，加载遮罩不会被外层提前收掉
       currentFile = { path: path, kind: "pdf" };
       refreshSiblings();
       setFilePath(path, true);   // 与 EPUB 分支一致：入口处维护路径与「打开位置」按钮状态（pdf.js 内的 setFilePath 仍会再次同步）
@@ -4390,6 +4505,21 @@
       img.removeAttribute("data-md-img");
     }
     return clone.innerHTML;
+  }
+
+  /** 导出网页 / 打印用：把 .md-task 标记换成原生 checkbox（产物里没有墨笺样式表）。 */
+  function taskChipsToInputs(html) {
+    if (!html || html.indexOf("md-task") < 0) return html;
+    const box = document.createElement("div");
+    box.innerHTML = html;
+    Array.prototype.forEach.call(box.querySelectorAll("span.md-task"), function (sp) {
+      const inp = document.createElement("input");
+      inp.setAttribute("type", "checkbox");
+      inp.setAttribute("disabled", "");
+      if (sp.getAttribute("data-md-task") === "1") inp.setAttribute("checked", "");
+      if (sp.parentNode) sp.parentNode.replaceChild(inp, sp);
+    });
+    return box.innerHTML;
   }
 
   /** 刷新同目录受支持文件列表（用于上一个 / 下一个导航）；异步，失败时给出提示 */
@@ -4733,7 +4863,8 @@
   }
 
   /** 保存当前内容到指定路径（按类型决定序列化方式） */
-  async function saveFileWithContent(path, kind, prevKind) {
+  async function saveFileWithContent(path, kind, prevKind, opts) {
+    opts = opts || {};
     const content = serializeCurrentForSave(kind, prevKind);
     if (kind === "markdown") {
       const loss = estimateMdTextLoss(editor.innerHTML, content);
@@ -4743,25 +4874,29 @@
       }
     }
     try {
-      // 编码优先用下拉当前值（用户可手动改），否则沿用打开时读到的实际编码
-      const enc = (encodingSelect && encodingSelect.value)
-        || (currentFile && currentFile.encoding)
-        || undefined;
       // 格式元数据原样回传：BOM 与行尾由后端还原，保证 GBK/UTF-16/CRLF 保真
       const meta = currentFile || {};
+      // 编码优先用调用方显式指定（另存副本时当前文档身份不会被改写）；
+      // 否则用下拉当前值（用户可手动改），再否则沿用打开时读到的实际编码。
+      const enc = (opts.encoding !== undefined)
+        ? (opts.encoding || undefined)
+        : ((encodingSelect && encodingSelect.value) || meta.encoding || undefined);
       await tauriInvoke("save_file", {
         path: path,
         kind: kind,
         content: content,
         encoding: enc,
-        bom: meta.bom || undefined,
-        lineEnding: meta.lineEnding || undefined,
+        bom: (opts.bom !== undefined ? opts.bom : meta.bom) || undefined,
+        lineEnding: (opts.lineEnding !== undefined ? opts.lineEnding : meta.lineEnding) || undefined,
       });
-      savedSignature = contentSignature();   // 关闭保护基线：以"刚落盘的内容"为准
       clearBackupRecord(path);               // 已落盘，这份副本不再需要自动恢复
-      refreshDirtyMark();                    // 保存成功 = 回到基线，清除未保存标记
+      // markSaved=false：只写副本，当前文档的保存基线不能跟着动（否则未保存标记会被误清）
+      if (opts.markSaved !== false) {
+        savedSignature = contentSignature();   // 关闭保护基线：以"刚落盘的内容"为准
+        refreshDirtyMark();                    // 保存成功 = 回到基线，清除未保存标记
+      }
       // 路径已经常驻在状态栏左侧，这里只补一句轻提示；不再把整条路径写进右侧统计区
-      showToast("已保存");
+      if (!opts.silent) showToast("已保存");
       if (kind === "markdown") {
         const lossy = detectMdFormatLoss();
         if (lossy.length) {
@@ -4865,6 +5000,12 @@
       saveEnc = (encodingSelect && encodingSelect.value) || (currentFile && currentFile.encoding) || "";
       saveBom = (currentFile && currentFile.bom) || "";
     }
+    // 「另存副本」：当前已是磁盘文件且用户选了不同路径。此时不接管当前标签身份，
+    // 写盘后把新文件另开一个标签，原文档留在原标签继续编辑。
+    // 未命名草稿（无 path）的另存是「给当前文档命名」，仍走接管身份的流程。
+    const copyToNewTab = opts.openInNewTab === true &&
+      !!(currentFile && currentFile.path) &&
+      path !== currentFile.path;
     // md → html 特例：不切换编辑对象（md 渲染成的 html 没有继续编辑的价值），
     // 而是写一份带排版样式的独立网页（与「导出」同产物），当前文档仍是 .md。
     // 未保存的新草稿除外——用户正在给文档命名，按真正的转格式处理。
@@ -4873,10 +5014,33 @@
         const enc = saveEnc || undefined;
         await awaitLocalImages();
         await tauriInvoke("save_file", { path, kind: "html", content: buildExportDocument(), encoding: enc, bom: saveBom || undefined });
-        showToast("已存为独立网页，当前仍编辑原 Markdown 文档");
+        if (copyToNewTab) {
+          showToast("已存为独立网页");
+          if (!(await openPathInTab(path))) setStatus("已存为独立网页，但新标签打开失败", true);
+        } else {
+          showToast("已存为独立网页，当前仍编辑原 Markdown 文档");
+        }
       } catch (e) {
         setStatus("保存失败：" + e, true);
       }
+      return;
+    }
+    // 另存副本：只写新文件，当前文档 / 当前标签身份都不动，写完后新文件另开标签。
+    if (copyToNewTab) {
+      const prevKindCopy = (currentFile && currentFile.kind) || null;
+      const w = await saveFileWithContent(path, kind, prevKindCopy, {
+        encoding: saveEnc || "utf-8",
+        bom: saveBom,
+        lineEnding: (currentFile && currentFile.lineEnding) || newFileLineEnding(),
+        markSaved: false,   // 原文档的未保存状态不能被这次副本写盘清掉
+        silent: true,
+      });
+      if (!w || !w.ok) return;
+      if (!(await openPathInTab(path))) {
+        setStatus("已另存为「" + baseName(path) + "」，但新标签打开失败", true);
+        return;
+      }
+      showToast("已另存为「" + baseName(path) + "」，原文档保留在原标签");
       return;
     }
     const prevKind = currentFile ? currentFile.kind : null;
@@ -4963,7 +5127,7 @@
    *  这里只负责把编辑器内容排成可打印文档并以所选名字预填对话框。 */
   async function exportEditorPDF(pdfPath) {
     await awaitLocalImages();
-    const content = serializedEditorHtml(true);
+    const content = taskChipsToInputs(serializedEditorHtml(true));
     const styleCss =
       ".ep-body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto," +
       "\"Helvetica Neue\",Arial,\"PingFang SC\",\"Microsoft YaHei\",sans-serif;" +
@@ -5001,6 +5165,30 @@
   /** 拖入多个文件：每个文件各开一个标签（同路径已开则直接激活），不覆盖当前编辑内容。 */
   async function handleDroppedFiles(paths) {
     for (let i = 0; i < paths.length; i++) await openPathInTab(paths[i]);
+  }
+
+  /** 单实例交接：外部（双击关联文件 / 再次启动）请求在已有窗口打开某个文件。
+      路径为空即「把窗口提到前台」，Rust 侧已经做过聚焦，这里不用再管。 */
+  async function openExternalPath(path) {
+    if (!path) return;
+    try { await openPathInTab(path); }
+    catch (e) { setStatus("打开失败：" + e, true); }
+  }
+
+  /** 注册交接监听并取走启动期间缓冲的路径。窗口模式下（设置=打开到新窗口）
+      Rust 不会走交接，第二个进程自己建窗口，这里自然收不到事件。 */
+  async function setupExternalOpen() {
+    if (!TAURI) return;
+    try {
+      await tauriListen("mojian://external-open", function (ev) {
+        openExternalPath(ev && ev.payload ? ev.payload.path : null);
+      });
+    } catch (e) {
+      // 监听失败不致命：仍可走一次性取队列
+    }
+    let queued = [];
+    try { queued = await tauriInvoke("take_pending_open"); } catch (e) { queued = []; }
+    for (let i = 0; i < (queued || []).length; i++) await openExternalPath(queued[i]);
   }
 
   /** 在新窗口中打开文件（独立应用实例）。Rust 侧 open_new_instance 经
@@ -5208,6 +5396,9 @@
     sourceView.value = src;
     editor.style.display = "";
     sourceView.style.display = "block";
+    // 单栏下滚动主体是 .editor-wrap，先记下阅读位置；切到分栏后滚动主体换成 .editor，
+    // 位置必须搬过去，否则这里残留的 scrollTop 会把两栏一起推到视口外（两页看似空白）。
+    const keepScroll = editorWrap ? (editorWrap.scrollTop || 0) : 0;
     if (editorWrap) editorWrap.classList.add("split");
     toolbar.classList.add("split");
     splitMode = true;
@@ -5215,21 +5406,29 @@
     sourceFind = null;
     highlightSource();
     saveConfig({ sourceSplit: true });
+    if (editorWrap) editorWrap.scrollTop = 0;
+    if (editor) editor.scrollTop = Math.min(keepScroll, Math.max(0, editor.scrollHeight - editor.clientHeight));
     // 首开分栏时源码行号栏还停在启动时的空文档状态（只有 1 行），
     // sourceView.value 刚写入当前文档，必须同步重绘，不能等用户编辑才补。
     updateLineGutter(true);
     // 分栏把画布宽度砍半、左缘移到灰边起点：行号层是 .editor-wrap 的绝对定位子项，
     // 必须立刻按新几何重算 left，否则沿用单栏值会落进白画布。
     paintEditorGutter();
+    // 右栏跟到「左栏视口上 1/3 处」所在块，别让用户进分栏后自己找位置
+    syncSourceToEditorViewport();
   }
 
   /** 退出分栏（回到单视图可视化） */
   function exitSplitMode() {
     if (!splitMode) return;
+    // 分栏时滚动在左栏 .editor 上，退出后交回 .editor-wrap
+    const keepScroll = editor ? (editor.scrollTop || 0) : 0;
     if (editorWrap) editorWrap.classList.remove("split");
     toolbar.classList.remove("split");
     sourceView.style.display = "none";
     splitMode = false;
+    if (editor) editor.scrollTop = 0;
+    if (editorWrap) editorWrap.scrollTop = keepScroll;
     setSourceBtnActive();
     sourceFind = null;
     saveConfig({ sourceSplit: false });
@@ -6353,6 +6552,7 @@
       else if (action === "find") openFindBar(false);
       else if (action === "table") insertTable();
       else if (action === "code") insertCodeBlock();
+      else if (action === "task") toggleTaskItem();
       else if (action === "hr") insertHr();
       else if (action === "emoji") openEmojiDialog();
       else if (action === "undo") undo();
@@ -6364,7 +6564,7 @@
       else if (action === "saveas") {
         // 拆分按钮：点箭头开下拉（选编码另存），点主体按默认编码另存
         if (e.target.closest(".tb-caret")) toggleSaveAsMenu(btn, e);
-        else saveFileAs({ pickEncoding: false });
+        else saveFileAs({ pickEncoding: false, openInNewTab: true });
       }
       else if (action === "export") toggleExportMenu(btn, e);
       else if (action === "slides") presentSlides();
@@ -6426,6 +6626,7 @@
 
   editor.addEventListener("input", function () {
     invalidateSplitMap(); // 内容变化后块级映射失效
+    renderTaskItems(editor); // 粘贴进来的 GFM 任务清单也换成可点勾选框（无 checkbox 时零开销）
     if (suppressInput) {
       suppressInput = false;
       // execCommand 路径（工具栏格式命令 / 粘贴 / Ctrl+B 等）：历史已由调用方记录，
@@ -6443,6 +6644,16 @@
     scheduleStatus();
     if (currentFile && currentFile.kind === "markdown") scheduleOutline();
     scheduleEditorGutter(true);
+  });
+
+  /* 任务清单勾选框：.md-task 是 contenteditable=false 的标记，点一下切换勾选；
+     再派发一次 input，让未保存标记 / 自动保存 / 分栏同步 / 行号重建走既有链路。 */
+  editor.addEventListener("click", function (e) {
+    const chip = e.target && e.target.closest ? e.target.closest(".md-task") : null;
+    if (!chip || !editor.contains(chip)) return;
+    e.preventDefault();
+    setTaskChecked(chip, chip.getAttribute("data-md-task") !== "1");
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
   });
 
   /* 源码分栏：左渲染区 → 右源码（防抖写入，避免每键重绘） */
@@ -6536,6 +6747,18 @@
       !sourceMode && !textMode && !window.__pdfActive && !window.__epubActive);
   }
 
+  /** 行号定位用的「行指纹」：去掉引用/列表标记与全部排版空白，统一小写。
+   *  turndown 把 `- x` 规整成 `-   x`、嵌套缩进改写成 4 空格，源文件多半是单空格/2 空格，
+   *  只有忽略这些差异才能把片段行对回源文件的同一行。 */
+  function gutterLineKey(s) {
+    return String(s)
+      .replace(/^\s*(?:>\s*)+/, "")
+      .trim()
+      .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
+      .replace(/\s+/g, " ")
+      .toLowerCase();
+  }
+
   function buildEditorGutterMap() {
     if (!editorGutterVisible()) return null;
     let mdText;
@@ -6546,6 +6769,41 @@
     const base = String(savedSignature == null ? "" : savedSignature);
     const map = [];
     let from = 0;
+    // 列表块逐项标号要用「行指纹」从块起始行顺序往下找：turndown 会把松列表写成
+    // 「-   a\n    \n-   b」，与源文件的「- a\n\n- b」整串对不上，只有按行指纹才能定位。
+    let srcKeys = null, srcStarts = null;
+    const keysOf = function () {
+      if (!srcKeys) srcKeys = mdText.split("\n").map(gutterLineKey);
+      return srcKeys;
+    };
+    const startsOf = function () {
+      if (!srcStarts) {
+        srcStarts = [0];
+        for (let i = 0; i < mdText.length; i++) if (mdText.charCodeAt(i) === 10) srcStarts.push(i + 1);
+      }
+      return srcStarts;
+    };
+    const lineIndexOf = function (pos) {   // 字符位置 → 0 基行号
+      const starts = startsOf();
+      let lo = 0, hi = starts.length - 1, best = 0;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (starts[mid] <= pos) { best = mid; lo = mid + 1; } else hi = mid - 1;
+      }
+      return best;
+    };
+    // 「本行相对已保存版本有没有改」按行指纹比对：turndown 把 `- x` 规整成 `-   x`，
+    // 用整串 indexOf 判定会把没动过的列表整片标黄（打开瞬间基线未就绪时尤其明显）。
+    let baseKeySet = null;
+    const changedVsBase = function (text) {
+      if (!base) return false;
+      if (!baseKeySet) {
+        baseKeySet = new Set(String(base).split("\n").map(gutterLineKey)
+          .filter(function (k) { return !!k; }));
+      }
+      const k = gutterLineKey(text);
+      return !!k && !baseKeySet.has(k);
+    };
     Array.prototype.forEach.call(editor.children, function (node) {
       if (node.nodeType !== Node.ELEMENT_NODE) return;
       let frag;
@@ -6553,6 +6811,46 @@
       frag = String(frag).replace(/^\s+|\s+$/g, "");
       if (!frag) return;
       const id = blockIdOf(node);
+      const fragIdx = mdText.indexOf(frag, from);
+
+      /* ① 列表：一个 <ol>/<ul> 常有十几项，整块只标首行会让行号断层
+         （实测 todo.md 只剩 1、3、10）。项数 == 片段非空行数时逐 <li> 标号；
+         形态不匹配（如某项内含多段）就退回下面的整块单号，绝不错位。 */
+      if (node.nodeName === "OL" || node.nodeName === "UL") {
+        const lis = Array.prototype.slice.call(node.querySelectorAll("li"));
+        const lines = frag.split("\n").filter(function (s) { return s.trim(); });
+        if (lis.length > 1 && lines.length === lis.length) {
+          const keys = keysOf();
+          const starts = startsOf();
+          let scan = lineIndexOf(fragIdx >= 0 ? fragIdx : from);
+          const found = [];
+          for (let k = 0; k < lines.length; k++) {
+            const key = gutterLineKey(lines[k]);
+            let hit = -1;
+            for (let i = scan; key && i < keys.length && i < scan + 400; i++) {
+              if (keys[i] === key) { hit = i; break; }
+            }
+            if (hit < 0) { found.length = 0; break; }
+            found.push(hit + 1);
+            scan = hit + 1;
+          }
+          if (found.length === lines.length) {
+            for (let k = 0; k < lis.length; k++) {
+              map.push({
+                id: id, key: id + ":li" + k, node: lis[k], anchor: lis[k], afterBr: false,
+                line: found[k],
+                changed: changedVsBase(lines[k])
+              });
+            }
+            // 游标推进到最后一项所在行的下一行：整串对不上（松列表）时也能继续后面的块
+            const lastLineIdx = found[found.length - 1] - 1;
+            const nextStart = starts[lastLineIdx + 1];
+            from = Math.max(nextStart === undefined ? mdText.length : nextStart,
+              fragIdx >= 0 ? fragIdx + frag.length : 0);
+            return;
+          }
+        }
+      }
       // 一个块里用 <br>（行尾两空格硬换行）分行时，块的顶部只能标一个号；
       // 按 turndown 产出的多行片段逐行定位，给每个 <br> 后的视觉行也标源行号。
       const brs = Array.prototype.slice.call(node.querySelectorAll("br"));
@@ -6567,20 +6865,19 @@
             id: id, key: id + ":" + k, node: node,
             anchor: k > 0 ? brs[k - 1] : node, afterBr: k > 0,
             line: mdText.slice(0, idx).split("\n").length,
-            changed: base.indexOf(piece) < 0
+            changed: changedVsBase(piece)
           });
           from = idx + piece.length + 1;
         }
         return;
       }
-      const idx = mdText.indexOf(frag, from);
-      if (idx < 0) return;
+      if (fragIdx < 0) return;
       map.push({
         id: id, key: id + ":0", node: node, anchor: node, afterBr: false,
-        line: mdText.slice(0, idx).split("\n").length,
-        changed: base.indexOf(frag) < 0
+        line: mdText.slice(0, fragIdx).split("\n").length,
+        changed: changedVsBase(frag)
       });
-      from = idx + frag.length;
+      from = fragIdx + frag.length;
     });
     return map;
   }
@@ -6634,8 +6931,17 @@
       return;
     }
     editorGutter.classList.add("visible");
-    // .editor-wrap 自身滚动时 absolute 层会随内容走，补上滚动量才留在视口顶部
-    editorGutter.style.top = (editorWrap.scrollTop || 0) + "px";
+    // 分栏下滚动主体换成了 .editor 自己，.editor-wrap 不再滚动：
+    //   ① 必须把外层残留的 scrollTop 清 0——否则左右两栏会被整体推到视口上方，
+    //      看着就像「渲染页空白 + 原文页也空白」；
+    //   ② 行号层不能再按 scrollTop 补偿，固定在 wrap 顶部（行号位置全由 getBoundingClientRect 算）。
+    if (splitMode) {
+      if (editorWrap.scrollTop) editorWrap.scrollTop = 0;
+      editorGutter.style.top = "0px";
+    } else {
+      // .editor-wrap 自身滚动时 absolute 层会随内容走，补上滚动量才留在视口顶部
+      editorGutter.style.top = (editorWrap.scrollTop || 0) + "px";
+    }
     const wrapRect = editorWrap.getBoundingClientRect();
     const edRect = editor.getBoundingClientRect();
     // 与源码侧同款：行号栏贴在白画布的内边距里（用户选定样式），画布不右移、不吃宽度。
@@ -6837,22 +7143,26 @@
   });
 
   /* 左 → 右：编辑器滚动跟随（滚轮翻页） */
+  /** 右栏跟到左栏当前视口：取左栏可视区上 1/3 处所在块，滚源码到对应行 */
+  function syncSourceToEditorViewport() {
+    if (!splitLinkEnabled()) return;
+    const map = buildSplitMap();
+    if (!map || !map.length) return;
+    const er = editor.getBoundingClientRect();
+    const line = editor.clientHeight / 3;
+    let anchor = null;
+    for (let i = 0; i < map.length; i++) {
+      if (map[i].node.getBoundingClientRect().top - er.top <= line) anchor = map[i];
+      else break;
+    }
+    if (!anchor) anchor = map[0];
+    splitScrollSourceTo(anchor.start, false);
+  }
+
   editor.addEventListener("scroll", function () {
     if (!splitLinkEnabled() || Date.now() < splitLinkBusyUntil) return;
     clearTimeout(linkEditorScrollTimer);
-    linkEditorScrollTimer = setTimeout(function () {
-      const map = buildSplitMap();
-      if (!map || !map.length) return;
-      const er = editor.getBoundingClientRect();
-      const line = editor.clientHeight / 3;
-      let anchor = null;
-      for (let i = 0; i < map.length; i++) {
-        if (map[i].node.getBoundingClientRect().top - er.top <= line) anchor = map[i];
-        else break;
-      }
-      if (!anchor) anchor = map[0];
-      splitScrollSourceTo(anchor.start, false);
-    }, 120);
+    linkEditorScrollTimer = setTimeout(syncSourceToEditorViewport, 120);
   });
 
   /* 渲染侧行号：普通模式滚 .editor-wrap、分栏模式滚 .editor，两个都要重定位 */
@@ -7503,6 +7813,9 @@
         if (initialFile) await openPathInTab(initialFile);
       } catch (e) {}
     }
+    // 单实例交接：先挂监听，再补取启动早期缓冲的路径（默认「已在窗口内开标签」，
+    // 设置改成「打开到新窗口」时 Rust 不交接，这里不会有待办）
+    try { await setupExternalOpen(); } catch (e) {}
     // 一个标签都没有（干净安装 / 恢复路径全部失效）→ 空白 Markdown 起手
     if (!tabs.length) await newBlankTab("markdown");
     renderTabs();

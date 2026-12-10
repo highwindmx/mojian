@@ -639,6 +639,7 @@
     justify-content: center;
     gap: 16px;
     overflow: hidden;          /* 各列独立滚动，避免整页滚动条干扰 */
+    overflow: clip;            /* 支持时彻底取消外层滚动容器：分栏的滚动只属于左右两栏 */
   }
   .editor-wrap.split .editor,
   .editor-wrap.split .source-view-wrap,
@@ -1239,6 +1240,41 @@
     margin: 1.5em 0;
   }
   .editor ul, .editor ol { margin: 0.6em 0; padding-left: 1.6em; }
+
+  /* GFM 任务清单勾选框（.md-task）：尺寸跟正文走 em，主题色由语义 token 提供。
+     内嵌一个零宽空格只为撑过 turndown 的「空节点」判定，视觉上完全不可见。 */
+  .editor .md-task {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    margin-right: 0.35em;
+    vertical-align: -0.12em;
+    border: 1.5px solid var(--color-border-strong);
+    border-radius: var(--radius-xs);
+    background: var(--color-surface);
+    cursor: pointer;
+    position: relative;
+    overflow: hidden;
+    user-select: none;
+    transition: background var(--motion-fast), border-color var(--motion-fast);
+  }
+  .editor .md-task:hover { border-color: var(--color-primary); }
+  .editor .md-task:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+  .editor .md-task.checked {
+    background: var(--color-primary);
+    border-color: var(--color-primary);
+  }
+  .editor .md-task.checked::after {
+    content: "";
+    position: absolute;
+    left: 0.3em;
+    top: 0.1em;
+    width: 0.26em;
+    height: 0.5em;
+    border: solid var(--color-on-primary);
+    border-width: 0 0.14em 0.14em 0;
+    transform: rotate(45deg);
+  }
 
   /* ============================ Markdown 动态块（非编辑岛：Mermaid / KaTeX） ============================ */
   .md-block { margin: 1em 0; }

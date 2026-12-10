@@ -1634,7 +1634,7 @@ window.PDFApp = (function () {
     }
   }
 
-  /* 另存为：写到新路径，并把"当前文件"切到新路径（与编辑器侧行为一致） */
+  /* 另存为：写到新路径，并让新文件在新标签打开；原文件 / 原标签保持不动 */
   async function saveAs() {
     if (!pdfBytes) { uiAlert("请先打开一个 PDF。"); return; }
     let path;
@@ -1650,12 +1650,20 @@ window.PDFApp = (function () {
     try {
       const newBytes = await buildOutputBytes();
       await invoke("save_file_bytes", { path: path, data: bytesToB64(newBytes) });
+      toast("已另存为：" + path);
+      setStatus("已另存为 PDF：" + path);
+      // 有标签宿主：另开标签显示副本，原 PDF 标签继续指向原文件
+      if (window.__mjOpenSavedFileInTab) {
+        dirty = false;                 // 改动已写进副本，原标签不再标记未保存
+        updateSaveState();
+        await window.__mjOpenSavedFileInTab(path);
+        return;
+      }
+      // 兜底：无标签宿主时沿用旧行为，当前 PDF 切到新路径
       currentPath = path;
       window.__pdfPath = path;
       setFilePath(path);
       await afterWriteTo(path, newBytes);
-      toast("已另存为：" + path);
-      setStatus("已另存为 PDF：" + path);
     } catch (e) {
       setStatus("另存为失败：" + e, true);
       toast("另存为失败：" + e);

@@ -1,11 +1,21 @@
 mod commands;
 mod file_kind;
+mod single_instance;
 mod text_codec;
 
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 单实例交接必须在建窗口之前判定：设置里默认「双击文件 → 已运行窗口新开标签」，
+    // 此时第二个进程只需把路径递过去就退出，不创建任何窗口（见 single_instance.rs）。
+    match single_instance::claim() {
+        single_instance::Claim::Forwarded => std::process::exit(0),
+        // 主实例：监听线程立刻起来（不等窗口建好），后续双击的文件先入队
+        single_instance::Claim::Primary(listener) => single_instance::serve(listener),
+        single_instance::Claim::Independent => {}
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -27,13 +37,16 @@ pub fn run() {
             commands::load_signatures,
             commands::save_signatures,
             commands::get_initial_file,
+            commands::take_pending_open,
             commands::open_new_instance,
             commands::register_file_associations,
             commands::get_file_association_state,
             commands::open_epub,
             commands::get_epub_chapter,
         ])
-        .setup(|app| {
+        .setup(move |app| {
+            // 窗口已就绪：把 AppHandle 交给交接线程，此后收到的双击请求可即时聚焦 + 通知前端
+            single_instance::attach(app.handle().clone());
             // 启动窗口：按「屏幕黄金分割」定尺寸并居中，隐藏态一步到位再显示，杜绝闪动，
             // 且窗口显示不再依赖前端 JS（否则 webview 任一初始化异常都会让窗口停在隐藏态，
             // 表现为「双击 exe 打不开」）。窗口在 tauri.conf.json 设为 visible:false。
