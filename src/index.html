@@ -52,6 +52,15 @@
   <!-- ============================ 顶部提示（Toast） ============================ -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <!-- 通用打开遮罩：大文件打开时延迟显示（小文件秒开不闪）。fixed 全屏盖住编辑区，
+       spinner 走 transform 动画由合成线程驱动 —— 主线程同步渲染卡顿时仍会转动 -->
+  <div class="open-loading hidden" id="open-loading" role="status" aria-live="polite">
+    <div class="open-loading-box">
+      <div class="spinner"></div>
+      <div id="open-loading-text">正在打开文件…</div>
+    </div>
+  </div>
+
   <!-- ============================ 工具栏（由 app.js 依据配置动态渲染） ============================ -->
   <div class="toolbar" id="toolbar" role="navigation" aria-label="编辑工具栏"><!-- 按钮 / 分组由 app.js 动态生成 --></div>
 

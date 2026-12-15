@@ -63,6 +63,62 @@
   window.__CM6_ACTIVE__ = true;
   window.__CM6_VIEW__ = cmView;
 
+  // 超大文档高度预热（FUTO Notes heightMapWarm 方案）：
+  // CM6 对视口外的行用「估算行高」，软换行时长行折行后真实高度与估算差巨大
+  // （实测 4.7 万行日志 137 万→61 万 px），用户拖滚动条时边滚边测、总高度持续变化 → 滑块脱节。
+  // 关键：不能直接写 scrollDOM.scrollTop——CM6 下次 measure 会用滚动锚点把它拉回，视口根本没移动、
+  // 等于白测。必须用 EditorView.scrollIntoView() 重设锚点 + 同步 view.measure() 逐段实测。
+  // 实测高度一旦写入 height map 会永久保留（只有文档改动那一段才会失效），
+  // 所以预热一次后后续滚动不再发生大幅高度修正。
+  // 采用 requestIdleCallback / setTimeout 分批，避免一次性长任务卡住 UI。
+  let warmToken = 0;
+  let warming = false;
+  window.__CM6_WARM_HEIGHTS__ = function () {
+    if (!cmView || typeof cmView.measure !== "function" || typeof CM.EditorView.scrollIntoView !== "function") return;
+    const view = cmView;
+    const dom = view.scrollDOM;
+    const my = ++warmToken;
+    const origin = dom.scrollTop;
+    const startH = dom.scrollHeight;
+    const docLen = view.state.doc.length;
+    warming = true;
+    let pos = 0, steps = 0, lastPos = -1;
+    const MAX_STEPS = 4000;          // 安全上限：每步推进约一屏，4000 屏足够覆盖任意合理文档
+    const BATCH = 12;                // 每个时间片同步测 12 屏，兼顾吞吐与响应
+    // 统一用 setTimeout：requestIdleCallback / rAF 在部分 WebView 后台会暂停，导致预热永远跑不完
+    function idle(cb) { setTimeout(cb, 0); }
+    function batch() {
+      if (my !== warmToken) return;  // 被新文档 / 新一轮预热取代
+      for (let i = 0; i < BATCH; i++) {
+        if (steps >= MAX_STEPS || pos >= docLen) break;
+        view.dispatch({ effects: CM.EditorView.scrollIntoView(Math.min(pos, docLen), { y: "start" }) });
+        view.measure();
+        steps++;
+        let nextPos = pos;
+        try {
+          const vpBottom = dom.scrollTop + dom.clientHeight;
+          nextPos = view.lineBlockAtHeight(vpBottom).to;
+        } catch (e) { nextPos = docLen; }
+        if (nextPos <= pos) nextPos = pos + 1;   // 保证前进，即使某块高于视口
+        if (nextPos === lastPos) break;
+        lastPos = pos;
+        pos = Math.min(nextPos, docLen);
+      }
+      if (steps >= MAX_STEPS || pos >= docLen || lastPos === pos) {
+        // 收敛：回到起点，恢复原滚动位置
+        view.dispatch({ effects: CM.EditorView.scrollIntoView(0, { y: "start" }) });
+        view.measure();
+        if (dom.scrollTop !== origin) { dom.scrollTop = origin; view.measure(); }
+        window.__CM6_WARM_INFO__ = { grew: Math.round(dom.scrollHeight - startH), steps: steps, done: true };
+        warming = false;
+        return;
+      }
+      idle(batch);
+    }
+    window.__CM6_WARM_INFO__ = { grew: 0, steps: 0, done: false };
+    idle(batch);
+  };
+
   // 按文件类型切语言：纯文本不套 Markdown（否则「空行 + Tab/4 空格缩进」会被当成缩进代码块，
   // 命中 T.monospace 的红色）；JSON 也不套 Markdown（根数组的 [ ... ] 会被解析成链接，
   // 整段渲染成蓝字加下划线），改用真正的 JSON 语法。app.js 在打开/切标签时按 currentFile.kind 发事件。
@@ -140,6 +196,9 @@
       if (nv === wrapMode) return;
       wrapMode = nv;
       cmView.dispatch({ effects: wrapComp.reconfigure(wrapExt()) });
+      // 换行开/关都会让 CM6 重新估算所有未测行高 → 大文档必须重预热，否则拖动又脱节。
+      // 用 0ms 让 reconfigure 先完成 DOM 更新，再预热。
+      if (cmView.state.doc.lines >= 10000) setTimeout(function () { window.__CM6_WARM_HEIGHTS__(); }, 0);
     }
   });
   Object.defineProperty(ta, "readOnly", {

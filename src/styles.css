@@ -62,6 +62,9 @@
       "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
     --source-font-family: Consolas, Menlo, Monaco, "Courier New", monospace;
     --editor-gutter-font-size: 12px;
+    /* 行号栏宽度：由 JS 按当前文档最大行号的位数动态设置（默认 24px = 3 位）。
+       位数变多时加宽，正文左内边距跟着让位，避免多出的行号被 overflow:hidden 裁掉。 */
+    --gutter-col-width: 24px;
   }
 
   /* 统一隐藏：任何带 .hidden 的元素一律隐藏（覆盖 .toolbar/.pdf-root 等的 display:flex）。
@@ -1080,7 +1083,7 @@
     display: none;
     position: absolute;
     left: 0; top: 0;
-    --gutter-width: 24px;
+    --gutter-width: var(--gutter-col-width);
     --gutter-inset: 0px;
     --gutter-pad-x: 2px;
     --gutter-font-size: var(--editor-gutter-font-size, 12px);
@@ -1508,7 +1511,7 @@
      与渲染侧同款 token（24px / 12px / 1.6）。源码画布不右移，文字距 wrap 左仍为 32px。 */
   .editor-wrap.source .line-gutter,
   .editor-wrap.split .line-gutter {
-    width: 24px;
+    width: var(--gutter-col-width);
     padding: 24px 0;
     background: var(--color-surface);
     border-right: none;
@@ -1521,7 +1524,7 @@
     left: 0;
     right: 0;
     width: 100%;
-    padding-left: 32px;
+    padding-left: calc(var(--gutter-col-width) + 8px);
   }
   .editor-wrap.source .cm6-host,
   .editor-wrap.split .cm6-host {
@@ -1530,7 +1533,7 @@
     width: 100%;
   }
   .editor-wrap.source .cm6-host .cm-scroller,
-  .editor-wrap.split .cm6-host .cm-scroller { padding-left: 32px; }
+  .editor-wrap.split .cm6-host .cm-scroller { padding-left: calc(var(--gutter-col-width) + 8px); }
   /* 源码画布本身也按「贴灰边、无边框无圆角」处理：不再是浮在灰底上的独立圆角卡片。
      textarea 与 CM6 host 同款处理，禁用 CM6 时视觉一致。 */
   .editor-wrap.source .source-view,
@@ -2613,6 +2616,25 @@
     display: flex; flex-direction: column; align-items: center; gap: 12px;
     color: var(--color-muted); font-size: 14px;
   }
+
+  /* 通用打开遮罩（大文件）：fixed 全屏，盖住编辑区；z 与 .pdf-loading 同层（50），
+     低于 find-bar(55) / toast(60)。display 由 class 切换，hidden 时彻底不占位。 */
+  .open-loading {
+    position: fixed; inset: 0; z-index: 50;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(255, 255, 255, 0.72);
+  }
+  .open-loading.hidden { display: none; }
+  .open-loading-box {
+    display: flex; flex-direction: column; align-items: center; gap: 12px;
+    padding: 22px 30px; border-radius: 12px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    box-shadow: var(--shadow);
+    color: var(--color-text); font-size: 14px;
+    max-width: 80vw; text-align: center;
+  }
+  #open-loading-text { line-height: 1.5; }
   .spinner {
     width: 34px; height: 34px; border-radius: 50%;
     border: 3px solid rgba(0, 0, 0, 0.12); border-top-color: var(--color-primary);

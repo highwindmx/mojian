@@ -49,8 +49,9 @@ pub fn decode(bytes: &[u8], hint: Option<&str>, strict_binary: bool) -> Result<D
         let s = match be {
             "utf-16le" => decode_utf16(body, true)?,
             "utf-16be" => decode_utf16(body, false)?,
-            _ => String::from_utf8(body.to_vec())
-                .map_err(|e| format!("UTF-8 解码失败：{}", e))?,
+            // BOM 声明 UTF-8，但正文可能混入少量非 UTF-8 字节（如日志里某几行是 GBK）。
+            // 走容错解码，不再因为个别坏字节整份文件打不开。
+            _ => decode_utf8_mixed(body),
         };
         (s, be.to_string())
     } else {
@@ -60,14 +61,23 @@ pub fn decode(bytes: &[u8], hint: Option<&str>, strict_binary: bool) -> Result<D
             }
             Some("utf-16le") => (decode_utf16(body, true)?, "utf-16le".to_string()),
             Some("utf-16be") => (decode_utf16(body, false)?, "utf-16be".to_string()),
-            Some("utf-8") | Some("utf8") => (
-                String::from_utf8(body.to_vec())
-                    .map_err(|e| format!("UTF-8 解码失败：{}", e))?,
-                "utf-8".to_string(),
-            ),
-            _ => match String::from_utf8(body.to_vec()) {
-                Ok(s) => (s, "utf-8".to_string()),
-                Err(_) => {
+            Some("utf-8") | Some("utf8") => (decode_utf8_mixed(body), "utf-8".to_string()),
+            _ => {
+                // 自动识别：先看 UTF-8 的「纯净度」。真实世界大量日志/文本是
+                // 「UTF-8 为主、夹杂几行 GBK」的混合编码。若 UTF-8 坏字节率很低，
+                // 就按 UTF-8 容错解码（坏字节用 U+FFFD 替换），而不是整文件退回 GBK
+                // ——后者会让绝大多数正常的 UTF-8 中文全变乱码。
+                let (valid, bad) = utf8_score(body);
+                let utf8_bad_ratio = if valid + bad == 0 {
+                    0.0
+                } else {
+                    bad as f64 / (valid + bad) as f64
+                };
+                if utf8_bad_ratio <= 0.01 {
+                    // 坏字节 ≤1%：判定为 UTF-8 为主，容错解码保留正常中文
+                    (decode_utf8_mixed(body), "utf-8".to_string())
+                } else {
+                    // 坏字节较多：整文件确实不是 UTF-8，退回 GBK
                     let (cow, _, had_errors) = encoding_rs::GBK.decode(body);
                     // 未知后缀（只读通道）：GBK 解码有明显错误就判定为二进制
                     if strict_binary && had_errors {
@@ -75,7 +85,7 @@ pub fn decode(bytes: &[u8], hint: Option<&str>, strict_binary: bool) -> Result<D
                     }
                     (cow.into_owned(), "gbk".to_string())
                 }
-            },
+            }
         }
     };
 
@@ -113,6 +123,44 @@ pub fn encode_save(
         }
     }
     Ok(bytes)
+}
+
+/// 统计 UTF-8 的「好字节 / 坏字节」，用于判断文件是否「UTF-8 为主」。
+/// 坏字节 = 无法构成合法 UTF-8 序列的字节（含结尾不完整序列）。
+fn utf8_score(bytes: &[u8]) -> (usize, usize) {
+    let (mut valid, mut bad) = (0usize, 0usize);
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match std::str::from_utf8(&bytes[i..]) {
+            Ok(_) => {
+                valid += bytes.len() - i;
+                break;
+            }
+            Err(e) => {
+                let n = e.valid_up_to();
+                valid += n;
+                i += n;
+                match e.error_len() {
+                    Some(len) => {
+                        bad += len;
+                        i += len;
+                    }
+                    None => {
+                        // 结尾是不完整序列：剩余全部算坏字节
+                        bad += bytes.len() - i;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    (valid, bad)
+}
+
+/// UTF-8 容错解码：非法字节序列替换成 U+FFFD，绝不报错。
+/// 用于「UTF-8 为主、混入少量其它编码行」的日志/文本文件。
+fn decode_utf8_mixed(body: &[u8]) -> String {
+    String::from_utf8_lossy(body).into_owned()
 }
 
 /// 采样判断是否二进制：NUL 字节 / 高比例控制字符。
@@ -276,6 +324,47 @@ mod tests {
     #[test]
     fn utf8_bom_crlf_roundtrip() {
         roundtrip(&utf8_bom("第一行\r\n第二行\r\n"), None, false);
+    }
+
+    /// 真实场景：日志文件绝大多数是 UTF-8，仅少数几行被其它程序以 GBK 写入。
+    /// 自动识别必须判为 UTF-8（否则整文件按 GBK 解码 → 大部分中文乱码）。
+    #[test]
+    fn mixed_utf8_with_few_gbk_bytes_detected_as_utf8() {
+        let mut bytes = "数据库初始化完成: D:\\data\\clinical.db\r\n".as_bytes().to_vec();
+        for i in 0..200 {
+            bytes.extend_from_slice(format!("127.0.0.1 - - [07/Nov/2026 18:05:2{}] \"GET /api/p{} HTTP/1.1\" 200 -\r\n", i % 10, i).as_bytes());
+        }
+        // 混入一行 GBK 中文
+        bytes.extend_from_slice(&gbk("数据库初始化完成: D:\\data\\clinical.db"));
+        bytes.extend_from_slice(b"\r\n");
+        let d = decode(&bytes, None, false).expect("混合编码应能打开");
+        assert_eq!(d.encoding, "utf-8", "坏字节率极低应判为 UTF-8 为主");
+        assert!(d.content.contains("数据库初始化完成"), "GBK 行也应以替换符保留，不整文件乱码");
+        assert!(d.content.contains("127.0.0.1"), "正常 UTF-8 行必须完好");
+    }
+
+    /// 显式指定 UTF-8 时，遇到混入的非 UTF-8 字节应容错替换，不能报错打不开。
+    #[test]
+    fn forced_utf8_hint_never_errors_on_stray_bytes() {
+        let mut bytes = "正常内容\r\n".as_bytes().to_vec();
+        bytes.extend_from_slice(&gbk("数据库初始化完成"));
+        bytes.extend_from_slice("\r\n后续正常\r\n".as_bytes());
+        let d = decode(&bytes, Some("utf-8"), false).expect("强制 UTF-8 不得报错");
+        assert_eq!(d.encoding, "utf-8");
+        assert!(d.content.contains("正常内容"));
+        assert!(d.content.contains("后续正常"));
+    }
+
+    /// 纯 UTF-8 BOM 文件即便混入少量坏字节，也应容错打开而非报错。
+    #[test]
+    fn utf8_bom_with_stray_bytes_opens() {
+        let mut bytes = utf8_bom("第一行正常\r\n");
+        bytes.extend_from_slice(&gbk("混入的GBK行"));
+        bytes.extend_from_slice("\r\n第三行正常\r\n".as_bytes());
+        let d = decode(&bytes, None, false).expect("BOM UTF-8 容错打开");
+        assert_eq!(d.bom, "utf-8");
+        assert!(d.content.contains("第一行正常"));
+        assert!(d.content.contains("第三行正常"));
     }
 
     #[test]

@@ -1089,11 +1089,26 @@
     return heights;
   }
 
+  /** 按最大行号位数设置行号栏宽度：3 位维持现状 24px，每多一位加宽一个字符。
+   *  宽度写进根变量 --gutter-col-width，源码侧 .line-gutter / 正文 padding-left、
+   *  渲染侧 .editor-gutter 都引用它，保证多出的行号不被裁掉、又不压住正文。 */
+  function applyGutterWidth(maxLine) {
+    const digits = String(Math.max(1, maxLine | 0)).length;
+    const fontPx = Math.max(10, currentGutterFontPx || 12);
+    const per = Math.ceil(fontPx * 0.62);          // 等宽字体单字符宽（略留余量）
+    const width = digits <= 3 ? 24 : 24 + (digits - 3) * (per + 2);
+    const root = document.documentElement;
+    if (root.style.getPropertyValue("--gutter-col-width") !== width + "px") {
+      root.style.setProperty("--gutter-col-width", width + "px");
+    }
+  }
+
   /** 源码/文本模式左侧行号栏：按保存时的 savedSignature 逐行对比，改动行高亮 */
   let gutterTimer = null;
   function updateLineGutter(immediate) {
     if (!lineGutter || !sourceView) return;
     const lines = sourceView.value.split("\n");
+    applyGutterWidth(lines.length);   // 行数变化（打开大日志）时同步加宽行号栏
     // 打开/切标签/切换模式后，栏里还是上一份文档的旧行号；结构变化必须立刻补齐，
     // 否则会先只显示 1 行、等 60ms 或用户再次编辑才刷新。输入过程中行数不变才走防抖。
     const stale = lineGutter.children.length !== lines.length;
@@ -1142,6 +1157,11 @@
   let textMode = false;
   /** 源码栏（source-view）是否自动换行；false 时长行不换行、可横向滚动 */
   let softWrap = true;
+  /** 打开文本时行数 ≥ 此阈值默认关软换行：CM6 虚拟滚动对超长+软换行文档的
+   *  高度估算误差极大（实测 4.7 万行日志初始估算 137 万 px→真实 61 万 px），
+   *  拖滚动条时边滚边测、高度持续修正 → 滑块与鼠标脱节。关换行后每行高度固定，
+   *  估算精准、拖动跟手。按文档生效（跟随 softWrap 快照），不写全局配置。 */
+  const AUTO_NOWRAP_LINES = 20000;
 
   /* =====================================================================
    * 多标签：单编辑器 DOM + 每标签快照
@@ -1832,6 +1852,7 @@
     resetViewToPlain();
     let ok = false;
     try { ok = await openFileWithPath(path, opts); } catch (e) { ok = false; }
+    clearOpenLoading();   // 兜底：渲染阶段抛错也要收遮罩，绝不留残影
     if (!ok) {
       removeTabObject(t.id);
       const back = tabs[tabs.length - 1];
@@ -1856,7 +1877,10 @@
     resetViewToPlain();
     const t = addTabObject({ path: null, kind: kind, title: "未命名" });
     // 新空白文档没有原文件，编码/行尾取设置里的「新文件默认值」（行尾可跟随系统）
-    currentFile = { path: null, kind: kind, encoding: "", bom: "", lineEnding: newFileLineEnding(), readOnly: false };
+    currentFile = { path: null, kind: kind, encoding: appConfig.defaultEncoding || "", bom: "", lineEnding: newFileLineEnding(), readOnly: false };
+    // 顶栏下拉与配置对齐：此前在某个文件上临时切换的编码不应带到新文件
+    const encSel = document.getElementById("encoding-select");
+    if (encSel) encSel.value = currentFile.encoding;
     history = [takeSnapshot()]; historyIndex = 0;
     lastWasCommand = true; lastChangeTs = Date.now();
     savedSignature = contentSignature();
@@ -3352,14 +3376,19 @@
    * 直接写 #status（不走 setStatus，避免每次输入都弹 Toast）。
    * PDF 模式下由 pdf.js 接管状态栏，这里直接返回。 */
   let statusTimer = null;
-  /** 把光标前的纯文本换算为 1-based「行 / 字符」；忽略 \r，兼容 CRLF 文件 */
-  function offsetToLineCol(text) {
-    let line = 1, col = 1;
-    for (let i = 0; i < text.length; i++) {
-      const ch = text.charAt(i);
-      if (ch === "\n") { line++; col = 1; }
-      else if (ch !== "\r") col++;
-    }
+  /** 把光标前的纯文本换算为 1-based「行 / 字符」；忽略 \r，兼容 CRLF 文件。
+   *  换行统计用 indexOf 逐段跳（native 扫描），避免大文件逐字符循环卡死主线程。
+   *  @param {string} text 全文
+   *  @param {number} [end] 只统计 [0,end)；传光标位置可免去 slice() 的大字符串拷贝 */
+  function offsetToLineCol(text, end) {
+    if (typeof end !== "number" || end < 0) end = text.length;
+    if (end > text.length) end = text.length;
+    if (end === 0) return { line: 1, col: 1 };
+    let line = 1, pos = text.indexOf("\n");
+    while (pos !== -1 && pos < end) { line++; pos = text.indexOf("\n", pos + 1); }
+    const start = text.lastIndexOf("\n", end - 1) + 1;   // 当前行起点（最后换行之后）
+    let col = 1;
+    for (let i = start; i < end; i++) if (text.charCodeAt(i) !== 13) col++;
     return { line: line, col: col };
   }
   function updateEditorStatus() {
@@ -3371,16 +3400,17 @@
     const text = isText
       ? (sourceView ? sourceView.value : "")
       : (editor && editor.innerText ? editor.innerText : "");
+    // 字数只需去空白后的长度：原先还跑 cjk/en 两次全量 match，但结果从未显示，
+    // 对大文件是纯浪费（3.2MB × 2 次正则 + 大数组）。行列改由 offsetToLineCol 原生扫描。
     const chars = text.replace(/\s/g, "").length;
-    const cjk = (text.match(/[一-鿿]/g) || []).length;
-    const en = (text.match(/[A-Za-z0-9]+/g) || []).length;
     let pos = "";
     try {
       let lc = null;
       // 纯文本 / 源码模式（含分栏焦点在源码栏）以 textarea 为准，其余以富文本选区为准
       const inSource = !!sourceView && (isText || sourceMode || isSourceFocused());
       if (inSource) {
-        lc = offsetToLineCol(sourceView.value.slice(0, sourceView.selectionStart || 0));
+        // 传 end 而非 slice()：避免为统计行列再拷贝一份大字符串
+        lc = offsetToLineCol(sourceView.value, sourceView.selectionStart || 0);
       } else {
         const sel = window.getSelection();
         if (sel && sel.rangeCount && sel.anchorNode && editor.contains(sel.anchorNode)) {
@@ -3412,6 +3442,61 @@
     el.classList.add("show");
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.classList.remove("show"); }, 2600);
+  }
+
+  /* =====================================================================
+   * 打开大文件的加载提示
+   * 慢在两处：① IPC 读取/传输（await 期间浏览器空闲，但界面毫无变化）；
+   *          ② 读回后的同步渲染（塞 textarea + 快照 + 字数统计，主线程被占满）。
+   * 遮罩必须在读取「前」就 schedule（覆盖①），并在同步渲染「前」await 一帧真正
+   * 绘制出来（覆盖②）——否则同步代码占满主线程，遮罩即使 .classList 去掉也画不出。
+   * 延迟 LARGE_OPEN_DELAY 显示：小文件秒开不闪，慢/大文件才出现。
+   * ===================================================================== */
+  const LARGE_OPEN_BYTES = 512 * 1024;   // ≥0.5MB 视为大文件
+  const LARGE_OPEN_DELAY = 160;          // 超过此毫秒数才亮遮罩，避免秒开闪烁
+  let openLoadingTimer = null;
+  let openLoadingShown = false;
+
+  function clearOpenLoading() {
+    if (openLoadingTimer) { clearTimeout(openLoadingTimer); openLoadingTimer = null; }
+    const el = document.getElementById("open-loading");
+    if (el) el.classList.add("hidden");
+    openLoadingShown = false;
+  }
+  function showOpenLoadingNow(msg) {
+    if (openLoadingTimer) { clearTimeout(openLoadingTimer); openLoadingTimer = null; }
+    const txt = document.getElementById("open-loading-text");
+    if (txt && msg) txt.textContent = msg;
+    const el = document.getElementById("open-loading");
+    if (el) el.classList.remove("hidden");
+    openLoadingShown = true;
+  }
+  /** 读取前调用：延迟 LARGE_OPEN_DELAY 后才亮遮罩 */
+  function scheduleOpenLoading(msg) {
+    clearOpenLoading();
+    openLoadingTimer = setTimeout(function () { showOpenLoadingNow(msg); }, LARGE_OPEN_DELAY);
+  }
+  /** 让浏览器真正绘制一帧（双 rAF），同步渲染前的最后一口气。
+   *  兜底 setTimeout：窗口最小化/后台时 rAF 暂停，不能让打开流程永久卡死。 */
+  function nextPaint() {
+    return new Promise(function (resolve) {
+      let done = false;
+      const finish = function () { if (!done) { done = true; resolve(); } };
+      requestAnimationFrame(function () { requestAnimationFrame(finish); });
+      setTimeout(finish, 120);
+    });
+  }
+  /** 统计换行符行数（O(n)，不建数组） */
+  function countLines(s) {
+    let n = 1;
+    for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) === 10) n++;
+    return n;
+  }
+  /** 字节数按 UTF-8 计（中文 3 字节），比字符数更贴近文件大小 */
+  function formatBytes(n) {
+    if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + " MB";
+    if (n >= 1024) return (n / 1024).toFixed(0) + " KB";
+    return n + " B";
   }
 
   /** 递归移除所有 on* 事件处理属性（防 XSS） */
@@ -3784,6 +3869,10 @@
    * ===================================================================== */
   function loadTextFile(res) {
     if (splitMode) exitSplitMode();
+    // 全新加载先回到用户的全局换行偏好，避免上一个大文档临时关掉的换行被继承到本文件
+    softWrap = getConfig().softWrap !== false;
+    sourceView.wrap = softWrap ? "soft" : "off";
+    sourceView.classList.toggle("wrap-off", !softWrap);
     // Rust 序列化为 snake_case（read_only），另存为重载时传的是 readOnly，两者都兼容
     const ro = !!(res.readOnly || res.read_only);
     editor.contentEditable = "false";
@@ -3794,6 +3883,21 @@
     sourceView.style.display = "block";
     sourceView.value = res.content;
     sourceView.readOnly = ro;
+    // 超大文本默认关软换行：行高固定 → CM6 高度估算精准，长滚动条拖动跟手。
+    // 只作用于当前文档（softWrap 随标签快照保存/恢复），不写全局配置、不影响其它文件。
+    const lineCount = res.content.split("\n").length;
+    if (lineCount >= AUTO_NOWRAP_LINES) {
+      softWrap = false;
+      sourceView.wrap = "off";
+      sourceView.classList.add("wrap-off");
+      const swb = toolbar.querySelector('[data-action="softwrap"]');
+      if (swb) swb.classList.remove("active");
+    }
+    // 超大文档预热 CM6 行高测量：让总高度尽早收敛，滚动条拖动不漂移。
+    // 让出一帧确保 value/wrap 都已落到 CM6，再启动分批预热。
+    if (lineCount >= AUTO_NOWRAP_LINES / 2 && typeof window.__CM6_WARM_HEIGHTS__ === "function") {
+      setTimeout(function () { window.__CM6_WARM_HEIGHTS__(); }, 0);
+    }
     sourceMode = true;
     textMode = true;
     sourceFind = null;
@@ -4349,15 +4453,29 @@
     else if (sourceMode) exitSourceMode();
     else if (splitMode) exitSplitMode();
     editor.contentEditable = "true"; // SVG 模式会把 editor 置为只读，这里恢复可编辑
+    // 大文件提示：读取前先 schedule（覆盖 IPC 等待期）。小文件秒开时定时器自动作废，零打扰。
+    scheduleOpenLoading("正在打开文件…");
     let res;
     try {
-      // 编码优先级：显式传入（编码下拉切换时用用户新选的值，空串=自动）> 配置文件默认值。
-      // 必须区分「没传」与「传了空串」，否则选「自动」会被配置里的旧值覆盖。
-      const enc = (opts.encoding !== undefined ? opts.encoding : (getConfig().defaultEncoding || "")) || undefined;
+      // 打开已有文件一律让后端按文件自身嗅探（BOM → UTF-8 → GBK），
+      // 不能被全局默认值污染——否则「新文件默认编码」设成 UTF-8 后 GBK 文件全部打不开。
+      // 只有编码下拉切换重读当前标签时才显式传 encoding（opts.encoding）。
+      const enc = opts.encoding || undefined;
       res = await tauriInvoke("open_file", { path, encoding: enc });
     } catch (e) {
+      clearOpenLoading();
       setStatus("打开失败：" + e, true);
       return false;
+    }
+    // 读回后按 UTF-8 体积判断是否大文件。若确认为大（或 IPC 慢导致遮罩已亮），
+    // 更新文案并 await 一帧真正绘制——否则接下来的同步渲染占满主线程，遮罩画不出来。
+    const sizeBytes = new Blob([res.content]).size;
+    const isLargeOpen = sizeBytes >= LARGE_OPEN_BYTES;
+    let openLineCount = 0;
+    if (isLargeOpen || openLoadingShown) {
+      openLineCount = countLines(res.content);
+      showOpenLoadingNow("正在载入 " + formatBytes(sizeBytes) + " · " + openLineCount.toLocaleString() + " 行…");
+      await nextPaint();
     }
     // 保留原文件格式元数据，保存时原样回传（GBK 不被改 UTF-8、BOM 不丢、CRLF 不被吞）
     currentFile = {
@@ -4407,6 +4525,11 @@
       if (editor) editor.scrollTop = 0;
       if (sourceView) sourceView.scrollTop = 0;
       if (sourceHl) sourceHl.scrollTop = 0;
+    }
+    // 渲染完成才收遮罩；大文件给一条完成正反馈，明确告诉用户「打开完了、支持」
+    clearOpenLoading();
+    if (isLargeOpen || openLineCount) {
+      showToast("已打开 " + formatBytes(sizeBytes) + " · " + openLineCount.toLocaleString() + " 行");
     }
     return true;
   }
@@ -5459,6 +5582,11 @@
     const b = toolbar.querySelector('[data-action="softwrap"]');
     if (b) b.classList.toggle("active", softWrap);
     updateLineGutter();   // 换行开/关会改变每行的视觉高度，行号要重排
+    // 大文档手动切回软换行：换行后行高可变、CM6 估算误差大，重新预热让高度收敛
+    if (softWrap && sourceView.value && sourceView.value.split("\n").length >= AUTO_NOWRAP_LINES / 2 &&
+        typeof window.__CM6_WARM_HEIGHTS__ === "function") {
+      setTimeout(function () { window.__CM6_WARM_HEIGHTS__(); }, 0);
+    }
     saveConfig({ softWrap: softWrap });
   }
 
@@ -5977,7 +6105,7 @@
    *  - 重读成功：保留当前标签、滚动位置与视图模式，回写 encoding / bom / 行尾元数据。 */
   async function onEncodingChanged() {
     const chosen = encodingSelect.value;   // "" = 自动（后端嗅探）
-    saveConfig({ defaultEncoding: chosen });
+    // 本次切换只重读当前标签，不写全局配置；否则会把其它文件的打开编码一起带偏。
     updateEditorStatus();
     const t = activeTab();
     const path = (t && t.path) || (currentFile && currentFile.path);
@@ -6948,12 +7076,15 @@
     // 画布左内边距 40px，栏宽 24px + 2px 外移 = 26px，距正文仍有 14px 余量。
     const outside = edRect.left - wrapRect.left;
     editorGutter.style.left = (outside + 2) + "px";
-    editorGutter.style.setProperty("--gutter-width", "24px");
     editorGutter.style.setProperty("--gutter-inset", "0px");
     editorGutter.style.setProperty("--gutter-pad-x", "2px");
     editorGutter.style.setProperty("--gutter-font-size", currentGutterFontPx + "px");
     if (!editorGutterMap) editorGutterMap = buildEditorGutterMap();
     if (!editorGutterMap) return;
+    // 渲染侧行号按 .md 源文件行号标注：按最大行号位数加宽栏，避免 4 位以上被裁切
+    let maxLine = 1;
+    editorGutterMap.forEach(function (e) { if (e.line > maxLine) maxLine = e.line; });
+    applyGutterWidth(maxLine);
     withGutterTx(function (tx) {
       const keep = new Set();
       let lastLine = -1, lastTop = -1;

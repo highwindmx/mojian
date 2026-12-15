@@ -92,6 +92,14 @@ const FILES = {
     encoding: "utf-8", bom: "", line_ending: "lf", read_only: false,
   },
 };
+// 大日志：验证「打开大文件有遮罩提示、完成后收起、字数统计不卡」
+const BIG_LOG_PATH = "D:/文档/大日志.log";
+BIG_LOG_BODY = "";
+for (let bi = 0; bi < 46000; bi++) BIG_LOG_BODY += "127.0.0.1 - - [24/Nov/2026 10:00:18] \"GET /api/poll-drop-path HTTP/1.1\" 200 -\n";
+FILES[BIG_LOG_PATH] = {
+  path: BIG_LOG_PATH, kind: "text",
+  content: BIG_LOG_BODY, encoding: "utf-8", bom: "", line_ending: "lf", read_only: false,
+};
 // 真实 README：复现「打开仓库 README.md 后分栏/原文按钮点不动」
 const README_PATH = "D:/Share/Scripts/Explore/mojian/README.md";
 FILES[README_PATH] = {
@@ -180,6 +188,7 @@ function buildPage(mode) {
     : mode === "prettyhtml" ? ["D:/文档/结构.html"]
     : mode === "findv2" ? ["D:/文档/查找.md"]
     : mode === "statusbar" ? ["D:/文档/甲.md"]
+    : mode === "bigopen" || mode === "scrolldiag" ? [BIG_LOG_PATH]
     : mode === "tasklist" ? [TODO_PATH]
     : mode === "pasteimage" ? ["D:/文档/甲.md"]
     : mode === "compare" ? ["D:/文档/旧甲.txt", "D:/文档/新甲.txt", "D:/文档/旧版.md", "D:/文档/新版.md"]
@@ -335,6 +344,20 @@ ${mode === "pdf" ? PDF_STUB : ""}
 <script>
 (function () {
   var R = { steps: [] };
+  // 记录打开大文件时遮罩的显示/收起轨迹（observer 早于 setTimeout callback 安装，
+  // 能捕获 init() 里 openPathInTab 异步段产生的 class 变化）
+  window.__OPEN_LOADING_HISTORY__ = [];
+  try {
+    var _olObs = new MutationObserver(function () {
+      var el = document.getElementById("open-loading");
+      if (!el) return;
+      window.__OPEN_LOADING_HISTORY__.push({
+        hidden: el.classList.contains("hidden"),
+        text: (document.getElementById("open-loading-text") || {}).textContent || ""
+      });
+    });
+    _olObs.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["class"] });
+  } catch (e) {}
   function $(id) { return document.getElementById(id); }
   // dialog 现在用原生 showModal()/close()：open 属性才是真相，class 仍保留兼容旧分支
   function modalOpen(el) {
@@ -1856,6 +1879,142 @@ ${mode === "pdf" ? PDF_STUB : ""}
       // 截图用：&expand=1 时停留在「替换行展开」状态
       if (/[?&]expand=1/.test(location.search)) { $("find-expand").click(); await wait(250); }
       document.documentElement.setAttribute("data-diag", JSON.stringify(F2));
+      return;
+    }
+
+    // 打开大文件：遮罩出现→带体积/行数文案→完成后收起，内容完整、无卡死
+    if (MODE === "bigopen") {
+      var BO = { checks: {}, detail: {} };
+      await wait(900);
+      var olEl = $("open-loading");
+      var statusEl = $("status");
+      BO.detail.history = (window.__OPEN_LOADING_HISTORY__ || []).slice();
+      BO.detail.maskHiddenAtEnd = olEl ? olEl.classList.contains("hidden") : null;
+      BO.detail.maskTexts = BO.detail.history.map(function (h) { return h.text; });
+      BO.detail.sourceLen = ($("source-view") || {}).value ? $("source-view").value.length : 0;
+      BO.detail.lineCount = BO.detail.sourceLen ? $("source-view").value.split("\\n").length : 0;
+      BO.detail.statusText = statusEl ? statusEl.textContent : "";
+      BO.detail.errors = (window.__PAGE_ERRORS__ || []).slice();
+      var hist = BO.detail.history;
+      // observer 可能晚于遮罩首次 show 安装，此时 hidden 已是 true；
+      // 但文案被写入过（或曾捕捉到显示态）即证明遮罩确实参与了大文件加载提示。
+      var appeared = hist.some(function (h) { return h.hidden === false; }) ||
+                     hist.some(function (h) { return /正在载入/.test(h.text); });
+      var sized = hist.some(function (h) { return /MB|KB/.test(h.text) && /行/.test(h.text); });
+      BO.checks.maskExists = !!olEl;
+      BO.checks.maskAppeared = appeared;
+      BO.checks.sizedText = sized;
+      BO.checks.maskHiddenAfter = BO.detail.maskHiddenAtEnd === true;
+      BO.checks.contentLoaded = BO.detail.lineCount >= 46000;
+      BO.checks.statusHasCount = /字数/.test(BO.detail.statusText);
+      BO.checks.noJsErrors = BO.detail.errors.length === 0;
+      document.documentElement.setAttribute("data-diag", JSON.stringify(BO));
+      return;
+    }
+
+    // 长文本滚动条拖动诊断：模拟分步拖动，采样 scrollTop / scrollHeight 是否漂移
+    if (MODE === "scrolldiag") {
+      var SD = { checks: {}, detail: { steps: [] } };
+      await wait(1200);
+      var sc = (window.__CM6_VIEW__ && window.__CM6_VIEW__.scrollDOM) || document.querySelector(".cm-scroller");
+      var sv = $("source-view");
+      SD.detail.hasCm6 = !!window.__CM6_ACTIVE__;
+      SD.detail.hasScroller = !!sc;
+      if (sc) {
+        // 用户开始拖动前先 mousedown：应中止后台预热，避免预热滚动干扰拖动
+        sc.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        await wait(200);
+        var maxTop = function () { return Math.max(0, sc.scrollHeight - sc.clientHeight); };
+        SD.detail.init = { top: Math.round(sc.scrollTop), sh: Math.round(sc.scrollHeight), ch: Math.round(sc.clientHeight) };
+      // 各容器可滚动性：谁才是真正带滚动条的那个
+      function geom(el) { if (!el) return null; return { ch: Math.round(el.clientHeight), sh: Math.round(el.scrollHeight), scrollable: el.scrollHeight - el.clientHeight > 2, overflowY: getComputedStyle(el).overflowY }; }
+      SD.detail.containers = {
+        editorWrap: geom($("editor-wrap")),
+        sourceViewWrap: geom($("source-view-wrap")),
+        cmScroller: geom(sc),
+        sourceView: geom(sv)
+      };
+        // 模拟「鼠标持续下拖」：目标 scrollTop 按固定像素增量递增，每步等待 CM6 渲染后读回真实值。
+        // 若拖动中 scrollHeight 抖动 / scrollTop 被回拉，则 target 与 real 偏差会越来越大。
+        var targets = [0.05, 0.15, 0.3, 0.5, 0.7, 0.85, 0.95];
+        for (var si = 0; si < targets.length; si++) {
+          var t = Math.round(maxTop() * targets[si]);
+          sc.scrollTop = t;
+          await wait(120);
+          SD.detail.steps.push({
+            want: t,
+            real: Math.round(sc.scrollTop),
+            sh: Math.round(sc.scrollHeight),
+            drift: Math.round(sc.scrollTop) - t
+          });
+        }
+      }
+      // 行号栏位数适配：大日志 5 位行号不应被裁切，正文 padding 同步让位
+      var lg = $("line-gutter");
+      if (lg) {
+        var firstNum = lg.querySelector(".gutter-line");
+        var lastNum = lg.querySelectorAll(".gutter-line")[40000];
+        var lgCs = getComputedStyle(lg);
+        SD.detail.gutter = {
+          lines: lg.children.length,
+          width: Math.round(parseFloat(lgCs.width)),
+          cssVar: getComputedStyle(document.documentElement).getPropertyValue("--gutter-col-width").trim(),
+          firstText: firstNum ? firstNum.textContent : null,
+          lastText: lastNum ? lastNum.textContent : null,
+          lastOverflow: lastNum ? (lastNum.scrollWidth > lastNum.clientWidth + 1) : null,
+          lastW: lastNum ? Math.round(lastNum.getBoundingClientRect().width) : null,
+          lastScrollW: lastNum ? lastNum.scrollWidth : null
+        };
+      }
+      var svEl = $("source-view");
+      if (svEl) {
+        SD.detail.gutterPaddingLeft = Math.round(parseFloat(getComputedStyle(svEl).paddingLeft));
+        // 方案A：超大文本默认关软换行（wrap-off），按钮态同步，且未写全局配置
+        SD.detail.wrap = {
+          attr: svEl.wrap,
+          wrapOffClass: svEl.classList.contains("wrap-off"),
+          btnActive: (function () { var b = document.querySelector('[data-action="softwrap"]'); return b ? b.classList.contains("active") : null; })(),
+          savedConfigs: (window.__CONFIGS__ || []).slice()
+        };
+      }
+      SD.detail.warmFnExists = typeof window.__CM6_WARM_HEIGHTS__ === "function";
+
+      // 核心场景：切到软换行后启动 FUTO 预热，等收敛，再测拖动期间 scrollHeight 是否稳定
+      var cmv = window.__CM6_VIEW__;
+      if (cmv && svEl && typeof window.__CM6_WARM_HEIGHTS__ === "function") {
+        svEl.wrap = "soft";
+        await wait(100);
+        window.__CM6_WARM_HEIGHTS__();
+        // 轮询等待预热 done（最多 8 秒）
+        for (var w = 0; w < 80; w++) {
+          var wi = window.__CM6_WARM_INFO__;
+          if (wi && wi.done) break;
+          await wait(100);
+        }
+        SD.detail.warmInfo = window.__CM6_WARM_INFO__ ? JSON.parse(JSON.stringify(window.__CM6_WARM_INFO__)) : null;
+        var d2 = cmv.scrollDOM;
+        SD.detail.afterWarm = { sh: Math.round(d2.scrollHeight), ch: Math.round(d2.clientHeight) };
+        var shUniq = {};
+        var maxT = Math.max(0, d2.scrollHeight - d2.clientHeight);
+        for (var k2 = 0; k2 <= 10; k2++) {
+          d2.scrollTop = Math.round(maxT * k2 / 10);
+          await wait(60);
+          shUniq[Math.round(d2.scrollHeight)] = true;
+        }
+        SD.detail.afterWarmDragShValues = Object.keys(shUniq);
+        SD.checks.warmConverged = !!(SD.detail.warmInfo && SD.detail.warmInfo.done);
+        SD.checks.warmDragStable = SD.detail.afterWarmDragShValues.length <= 2;
+      }
+      SD.detail.errors = (window.__PAGE_ERRORS__ || []).slice();
+      var shs = SD.detail.steps.map(function (s) { return s.sh; });
+      var drifts = SD.detail.steps.map(function (s) { return Math.abs(s.drift); });
+      SD.detail.shChanged = shs.length ? (Math.max.apply(null, shs) - Math.min.apply(null, shs)) : null;
+      SD.detail.maxDrift = drifts.length ? Math.max.apply(null, drifts) : null;
+      SD.checks.hasScroller = SD.detail.hasScroller;
+      SD.checks.heightStable = SD.detail.shChanged !== null && SD.detail.shChanged < 5;
+      SD.checks.noPullback = SD.detail.maxDrift !== null && SD.detail.maxDrift < 5;
+      SD.checks.noJsErrors = SD.detail.errors.length === 0;
+      document.documentElement.setAttribute("data-diag", JSON.stringify(SD));
       return;
     }
 
