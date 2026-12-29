@@ -87,6 +87,8 @@
     unsavedBackups: [],    // 未保存副本索引：{ originalPath, backupPath, time, encoding }；启动时自动恢复到原标签
     openTabs: [],          // 上次会话打开的文件（重启后按路径重开；每项 { path, scroll }，scroll 记忆滚动位置；旧版纯字符串数组仍兼容）
     favorites: [],         // 收藏的标签文件（便于重新打开）；每项 { path, title, kind }，按收藏先后排列
+    viewerBookmarks: {},   // PDF/EPUB 用户书签：{ [path]: [{ page?, href?, scrollRatio, label, time }] }
+    viewerPositions: {},   // PDF/EPUB 上次阅读位置：{ [path]: { page?, href?, scrollRatio, time } }
     workdirOpen: false,    // 工作目录侧栏展开状态（默认折叠；宽窗口首次展开由用户点按钮）
     workdirWidth: 240,     // 工作目录侧栏宽度（px），可在侧栏拖动调整
   };
@@ -724,17 +726,91 @@
   /* 关于页：版本号走 Rust（CARGO_PKG_VERSION），链接交系统默认浏览器打开。
      没有 Tauri 能力（harness / 纯浏览器）时把链接复制到剪贴板兜底。 */
   let aboutLoaded = false;
+  let aboutVersion = "";
   async function loadAboutInfo() {
     if (aboutLoaded) return;
     aboutLoaded = true;
     try {
       if (TAURI) {
         const v = await tauriInvoke("get_app_version");
-        const el = document.getElementById("about-version");
-        if (el && v) el.textContent = "v" + v;
+        if (v) {
+          aboutVersion = String(v);
+          const el = document.getElementById("about-version");
+          if (el) el.textContent = "v" + v;
+        }
       }
     } catch (e) { /* 拿不到版本不影响其他信息展示 */ }
   }
+
+  /* 升级检测：手动查 GitHub 最新 Release，比较版本号；有新版本时按钮改为前往下载。
+     只在用户点击时联网（应用本身不主动联网）。 */
+  let aboutUpdateUrl = "";
+  function compareSemver(a, b) {
+    const pa = String(a || "").replace(/^v/i, "").split(/[^0-9]+/).filter(Boolean).map(Number);
+    const pb = String(b || "").replace(/^v/i, "").split(/[^0-9]+/).filter(Boolean).map(Number);
+    const n = Math.max(pa.length, pb.length, 3);
+    for (let i = 0; i < n; i++) {
+      const x = pa[i] || 0, y = pb[i] || 0;
+      if (x !== y) return x > y ? 1 : -1;
+    }
+    return 0;
+  }
+  async function checkAppUpdate() {
+    const btn = document.getElementById("about-check-update");
+    const desc = document.getElementById("about-update-status");
+    if (!btn) return;
+    if (aboutUpdateUrl) {
+      try {
+        if (TAURI) { await tauriInvoke("open_external_url", { url: aboutUpdateUrl }); return; }
+      } catch (e) { /* 落到复制 */ }
+      try { await navigator.clipboard.writeText(aboutUpdateUrl); showToast("链接已复制：" + aboutUpdateUrl); }
+      catch (e) { showToast(aboutUpdateUrl); }
+      return;
+    }
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = "检查中…";
+    if (desc) desc.textContent = "正在查询 GitHub…";
+    let ctrl = null, timer = null;
+    try {
+      if (typeof AbortController === "function") {
+        ctrl = new AbortController();
+        timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 12000);
+      }
+      const resp = await fetch("https://api.github.com/repos/highwindmx/mojian/releases/latest", {
+        headers: { "Accept": "application/vnd.github+json" },
+        cache: "no-store",
+        signal: ctrl ? ctrl.signal : undefined
+      });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      const data = await resp.json();
+      const latestTag = String(data && data.tag_name || "").replace(/^v/i, "");
+      if (!latestTag) throw new Error("未获取到版本号");
+      if (!aboutVersion) {
+        try { if (TAURI) aboutVersion = String(await tauriInvoke("get_app_version") || ""); } catch (e) {}
+      }
+      const isNewer = aboutVersion ? compareSemver(latestTag, aboutVersion) > 0 : true;
+      if (isNewer) {
+        aboutUpdateUrl = data.html_url || "https://github.com/highwindmx/mojian/releases/latest";
+        if (desc) desc.textContent = "发现新版本 v" + latestTag;
+        btn.textContent = "前往下载 ↗";
+        showToast("发现新版本 v" + latestTag);
+      } else {
+        if (desc) desc.textContent = "已是最新版本 v" + aboutVersion;
+        btn.textContent = "重新检查";
+        showToast("已是最新版本");
+      }
+    } catch (err) {
+      if (desc) desc.textContent = "检查失败，请稍后重试。";
+      btn.textContent = "重试";
+      showToast("升级检测失败：" + (err && err.message || err), true);
+    } finally {
+      if (timer) clearTimeout(timer);
+      btn.disabled = false;
+    }
+  }
+  const aboutUpdateBtn = document.getElementById("about-check-update");
+  if (aboutUpdateBtn) aboutUpdateBtn.addEventListener("click", checkAppUpdate);
   document.querySelectorAll("#tb-panel-about [data-url]").forEach(function (btn) {
     btn.addEventListener("click", async function () {
       const url = btn.dataset.url;
@@ -877,10 +953,69 @@
     });
   }
 
+  /* ---------- PDF / EPUB 书签与阅读位置（按路径存 appConfig，独立于 resumeTabs） ---------- */
+  function viewerMap(key) {
+    const m = appConfig[key];
+    if (m && typeof m === "object" && !Array.isArray(m)) return m;
+    const fresh = {};
+    appConfig[key] = fresh;
+    return fresh;
+  }
+  function getViewerBookmarks(path) {
+    const list = viewerMap("viewerBookmarks")[path];
+    return Array.isArray(list) ? list.slice() : [];
+  }
+  function saveViewerBookmarks(path, list) {
+    if (!path) return Promise.resolve();
+    const m = viewerMap("viewerBookmarks");
+    if (!list || !list.length) delete m[path];
+    else m[path] = list;
+    return saveConfig({ viewerBookmarks: m });
+  }
+  function getViewerPosition(path) {
+    if (!path) return null;
+    const pos = viewerMap("viewerPositions")[path];
+    return (pos && typeof pos === "object") ? pos : null;
+  }
+  let viewerPosTimer = null;
+  let viewerPosPending = null;
+  function flushViewerPosition() {
+    if (viewerPosTimer) { clearTimeout(viewerPosTimer); viewerPosTimer = null; }
+    if (!viewerPosPending) return Promise.resolve();
+    const item = viewerPosPending;
+    viewerPosPending = null;
+    const m = viewerMap("viewerPositions");
+    m[item.path] = item.pos;
+    return saveConfig({ viewerPositions: m });
+  }
+  function saveViewerPosition(path, pos, immediate) {
+    if (!path || !pos) return Promise.resolve();
+    viewerPosPending = { path: path, pos: pos };
+    if (viewerPosTimer) { clearTimeout(viewerPosTimer); viewerPosTimer = null; }
+    if (immediate) return flushViewerPosition();
+    viewerPosTimer = setTimeout(flushViewerPosition, 250);
+    return Promise.resolve();
+  }
+  function saveActiveViewerPosition(immediate) {
+    if (window.__pdfActive && window.PDFApp && window.PDFApp.getPosition) {
+      const pos = window.PDFApp.getPosition();
+      if (pos) return saveViewerPosition(pos.path || window.__pdfPath, pos, immediate);
+    }
+    if (window.__epubActive && typeof epubGetPosition === "function") {
+      const pos = epubGetPosition();
+      if (pos) return saveViewerPosition(epubPath, pos, immediate);
+    }
+    return flushViewerPosition();
+  }
+
   /* 配置桥：供 pdf.js 读写同一份 mojian.config.json（避免两边各写一份互相覆盖） */
   window.MojianConfig = {
     get: function () { return appConfig; },
     save: function (patch) { return saveConfig(patch); },
+    getViewerBookmarks: getViewerBookmarks,
+    saveViewerBookmarks: saveViewerBookmarks,
+    getViewerPosition: getViewerPosition,
+    saveViewerPosition: saveViewerPosition,
   };
 
   async function loadConfig() {
@@ -893,13 +1028,18 @@
     }
   }
 
+  /* 串行写盘：位置记忆高频触发时，后一次必须带上前一次的完整配置快照，
+   * 否则并发 write_config 会按完成顺序互相覆盖。 */
+  let configSaveChain = Promise.resolve();
   async function saveConfig(patch) {
     if (patch) Object.assign(appConfig, patch);
-    try {
-      await tauriInvoke("write_config", { content: JSON.stringify(appConfig, null, 2) });
-    } catch (e) {
+    const content = JSON.stringify(appConfig, null, 2);
+    configSaveChain = configSaveChain.then(function () {
+      return tauriInvoke("write_config", { content: content });
+    }).catch(function (e) {
       console.warn("写入配置失败：", e);
-    }
+    });
+    return configSaveChain;
   }
 
   function getConfig() { return appConfig; }
@@ -1353,7 +1493,10 @@
 
   /** 把编辑区还原到「干净的空白状态」，不走 enter / exit 系列函数（那些会写全局配置、切签名口径）。 */
   function resetViewToPlain() {
-    if (window.__pdfActive && window.PDFApp) window.PDFApp.close();
+    // 无条件调用 PDFApp.close()：PDF open() 在加载期间就会露出 #pdf-root，
+    // 但 __pdfActive 要到渲染完才置 true；仅凭 __pdfActive 判断会漏掉在途视图，
+    // 关掉这个标签后 PDF 页面渲染会残留在下一个标签页里。
+    if (window.PDFApp) window.PDFApp.close();
     if (window.__epubActive) exitEpub();
     if (editorWrap) {
       editorWrap.classList.remove("source", "split", "outline-open");
@@ -1427,7 +1570,11 @@
     const t = activeTab();
     if (!t) return;
     t.title = tabTitleFor(t);
-    if (isViewerKind(t.kind)) { t.dirty = viewerDirty(t.kind); return; }
+    if (isViewerKind(t.kind)) {
+      t.dirty = viewerDirty(t.kind);
+      saveActiveViewerPosition(true);   // 切标签 / 关标签前立刻落盘阅读位置
+      return;
+    }
     t.snap = makeSnapshot();
     t.dirty = hasUnsavedChanges();
   }
@@ -4430,7 +4577,7 @@
     const lower = path.toLowerCase();
     if (lower.endsWith(".pdf")) {
       if (window.__epubActive) exitEpub();   // 若当前在 EPUB 模式，先退出避免双视图叠加（epub-root 残留会压扁 PDF）
-      if (window.__pdfActive && window.PDFApp) window.PDFApp.close();
+      if (window.PDFApp) window.PDFApp.close();   // 无条件清场，含加载在途的 PDF 视图
       if (window.PDFApp) await window.PDFApp.open(path);   // 等加载完成，加载遮罩不会被外层提前收掉
       currentFile = { path: path, kind: "pdf" };
       refreshSiblings();
@@ -4447,7 +4594,7 @@
       return true;
     }
     // 打开其它文档前，先退出 PDF / EPUB / 纯文本模式
-    if (window.__pdfActive && window.PDFApp) window.PDFApp.close();
+    if (window.PDFApp) window.PDFApp.close();
     if (window.__epubActive) exitEpub();
     if (textMode) exitTextMode();
     else if (sourceMode) exitSourceMode();
@@ -4680,14 +4827,19 @@
   let epubChapters = [];
   let epubIndex = -1;
   let epubPath = null;
+  let epubCurrentHref = null;  // 当前显示的章节/页面 href（含非 spine 目标），供书签与位置记忆
+  let epubSeq = 0;          // 代次令牌：切标签/关窗后作废仍在途的章节加载，防旧内容盖到新视图
   let epubFindMarks = [];   // 当前章节内查找匹配的高亮 <mark> 列表
   let epubFindIndex = -1;   // 当前激活的匹配下标
 
   function openEpub(path) {
     if (!TAURI) { setStatus("当前环境不支持文件读取。", true); return; }
+    const seq = ++epubSeq;
     window.__epubActive = true;
-    // 兜底清场：若 PDF 视图仍开着（调用方未先 PDFApp.close()），直接收起其容器。
-    // 与 pdf.js open() 的清场对称——接管方自清场，不依赖调用方守卫，防双视图堆叠。
+    epubPath = path;
+    // 兜底清场：若 PDF 视图仍开着（含加载在途、__pdfActive 尚未置 true 的情况），
+    // 直接调 PDFApp.close() 同时收起容器并清理模块状态，防双视图堆叠与残留渲染。
+    if (window.PDFApp) window.PDFApp.close();
     const pr = document.querySelector(".pdf-root");
     if (pr) pr.classList.add("hidden");
     const ew = document.getElementById("editor-wrap");
@@ -4706,9 +4858,9 @@
     setStatus("正在解析 EPUB…");
     tauriInvoke("open_epub", { path })
       .then(function (meta) {
+        if (seq !== epubSeq || !window.__epubActive || epubPath !== path) return;
         epubChapters = meta.chapters || [];
-        epubPath = path;
-        const toc = document.getElementById("epub-toc");
+        const toc = document.getElementById("epub-toc-list");
         if (toc) {
           toc.replaceChildren();
           epubChapters.forEach(function (ch, i) {
@@ -4724,9 +4876,11 @@
           exitEpub();
           return;
         }
-        renderEpubChapter(0);
+        renderEpubBookmarks();
+        epubRestorePosition(path);
       })
       .catch(function (e) {
+        if (seq !== epubSeq || !window.__epubActive || epubPath !== path) return;
         setStatus("打开 EPUB 失败：" + e, true);
         exitEpub();
       });
@@ -4777,10 +4931,51 @@
     sr.innerHTML = (baseCss ? "<style>" + baseCss + "</style>" : "") + cleaned;
   }
 
-  function renderEpubChapter(i) {
+  /** EPUB 的 href 可能是百分号编码，解码失败则原样返回 */
+  function epubDecodeUri(s) {
+    try { return decodeURIComponent(String(s || "")); } catch (e) { return String(s || ""); }
+  }
+  /** 归一化 EPUB ZIP 内相对路径（与 Rust normalize_path 同口径） */
+  function epubNormalize(p) {
+    const parts = [];
+    for (const seg of String(p || "").replace(/\\/g, "/").split("/")) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") parts.pop(); else parts.push(seg);
+    }
+    return parts.join("/");
+  }
+  /** 把章节内的相对 href 解析为 ZIP 内路径（相对当前章节所在目录） */
+  function epubResolveHref(baseHref, href) {
+    const clean = epubDecodeUri(String(href || "").split("#")[0].split("?")[0]);
+    if (!clean || /^[a-z][a-z0-9+.-]*:/i.test(clean)) return "";
+    const base = String(baseHref || "").split("#")[0];
+    const dir = base.slice(0, base.lastIndexOf("/") + 1);
+    return epubNormalize(clean.startsWith("/") ? clean.slice(1) : (dir + clean));
+  }
+  /** 滚动到章节内 #fragment 锚点（Shadow DOM 内按 id / name 查找，不拼 CSS 选择器防注入） */
+  function scrollEpubToFragment(content, fragment) {
+    if (!content) return;
+    if (!fragment) { content.scrollTop = 0; return; }
+    const frag = epubDecodeUri(fragment);
+    const sr = content.shadowRoot || content;
+    let target = null;
+    const nodes = sr.querySelectorAll("[id],[name]");
+    for (let i = 0; i < nodes.length; i++) {
+      if (nodes[i].getAttribute("id") === frag || nodes[i].getAttribute("name") === frag) {
+        target = nodes[i]; break;
+      }
+    }
+    if (target) target.scrollIntoView({ block: "start" });
+    else content.scrollTop = 0;
+  }
+
+  function renderEpubChapter(i, fragment, opts) {
     if (i < 0 || i >= epubChapters.length) return;
+    const seq = epubSeq;
+    const reqPath = epubPath;
     epubIndex = i;
     const ch = epubChapters[i];
+    epubCurrentHref = ch.href;
     // 切换章节时重置查找状态（内容将被整体替换）
     epubFindMarks = [];
     epubFindIndex = -1;
@@ -4798,23 +4993,194 @@
     const next = document.getElementById("epub-next");
     if (prev) prev.disabled = (i === 0);
     if (next) next.disabled = (i === epubChapters.length - 1);
-    tauriInvoke("get_epub_chapter", { path: epubPath, href: ch.href })
+    tauriInvoke("get_epub_chapter", { path: reqPath, href: ch.href })
       .then(function (res) {
+        if (seq !== epubSeq || !window.__epubActive || epubPath !== reqPath) return;
         if (content) {
           renderIntoIsolatedHost(content, res.html || "", EPUB_BASE_CSS);
-          content.scrollTop = 0;
+          if (opts && typeof opts.scrollRatio === "number") epubScrollToRatio(content, opts.scrollRatio);
+          else scrollEpubToFragment(content, fragment);
+          epubSavePosition(true);
+          renderEpubBookmarks();
         }
       })
       .catch(function (e) {
+        if (seq !== epubSeq || !window.__epubActive || epubPath !== reqPath) return;
         if (content) renderIntoIsolatedHost(content, "<p style='padding:24px;color:#c0392b'>章节加载失败：" + String(e) + "</p>", EPUB_BASE_CSS);
       });
   }
+  /** 渲染不在 spine 目录中的 EPUB 页面（封面 / 附录等），同样支持书签与位置记忆 */
+  function renderEpubHref(href, fragment, opts) {
+    const seq = epubSeq;
+    const reqPath = epubPath;
+    epubCurrentHref = href;
+    const content = document.getElementById("epub-content");
+    if (content) renderIntoIsolatedHost(content, "<p style='padding:24px;color:#6b7280'>正在加载…</p>", EPUB_BASE_CSS);
+    tauriInvoke("get_epub_chapter", { path: reqPath, href: href })
+      .then(function (res) {
+        if (seq !== epubSeq || !window.__epubActive || epubPath !== reqPath) return;
+        if (content) {
+          renderIntoIsolatedHost(content, res.html || "", EPUB_BASE_CSS);
+          if (opts && typeof opts.scrollRatio === "number") epubScrollToRatio(content, opts.scrollRatio);
+          else scrollEpubToFragment(content, fragment);
+          epubSavePosition(true);
+          renderEpubBookmarks();
+        }
+      })
+      .catch(function (e) {
+        if (seq !== epubSeq || !window.__epubActive || epubPath !== reqPath) return;
+        if (content) renderIntoIsolatedHost(content, "<p style='padding:24px;color:#c0392b'>页面加载失败：" + String(e) + "</p>", EPUB_BASE_CSS);
+      });
+  }
+
+  /** 点击正文里的目录 / 章节链接：解析相对路径并切到对应章节，绝不触发 WebView 原生导航。 */
+  function handleEpubLink(href) {
+    if (!window.__epubActive || !epubPath) return;
+    const raw = String(href || "").trim();
+    if (!raw || /^javascript:/i.test(raw)) return;
+    if (/^(https?:|mailto:|data:)/i.test(raw)) {
+      if (/^https?:/i.test(raw)) tauriInvoke("open_external_url", { url: raw }).catch(function () {});
+      return;
+    }
+    const hash = raw.indexOf("#");
+    const fragment = hash >= 0 ? raw.slice(hash + 1) : "";
+    const rel = hash >= 0 ? raw.slice(0, hash) : raw;
+    if (!rel) { scrollEpubToFragment(document.getElementById("epub-content"), fragment); return; }
+    const baseHref = epubChapters[epubIndex] ? epubChapters[epubIndex].href : "";
+    const targetHref = epubResolveHref(baseHref, rel);
+    if (!targetHref) return;
+    const idx = epubChapters.findIndex(function (ch) {
+      return epubNormalize(epubDecodeUri(ch.href)) === targetHref;
+    });
+    if (idx >= 0) { renderEpubChapter(idx, fragment); return; }
+    // 链接目标不在 spine 目录里（如封面 / 附录）：直接按解析后的 ZIP 路径读取
+    renderEpubHref(targetHref, fragment);
+  }
+
+  /* ---------- EPUB 书签与上次阅读位置（存 appConfig，按路径记忆） ---------- */
+  function epubScrollToRatio(content, ratio) {
+    if (!content) return;
+    const max = Math.max(0, (content.scrollHeight || 0) - (content.clientHeight || 0));
+    content.scrollTop = Math.max(0, Math.min(1, Number(ratio) || 0)) * max;
+  }
+  function epubGetPosition() {
+    if (!window.__epubActive || !epubPath || !epubCurrentHref) return null;
+    const content = document.getElementById("epub-content");
+    const max = content ? Math.max(0, (content.scrollHeight || 0) - (content.clientHeight || 0)) : 0;
+    const ratio = max > 0 ? Math.max(0, Math.min(1, (content.scrollTop || 0) / max)) : 0;
+    return { path: epubPath, href: epubCurrentHref, scrollRatio: ratio, time: Date.now() };
+  }
+  function epubSavePosition(immediate) {
+    const pos = epubGetPosition();
+    if (pos) saveViewerPosition(epubPath, pos, !!immediate);
+  }
+  function epubRestorePosition(path) {
+    const pos = getViewerPosition(path);
+    if (!pos || !pos.href || !epubChapters.length) { renderEpubChapter(0); return; }
+    const key = epubNormalize(epubDecodeUri(pos.href));
+    const idx = epubChapters.findIndex(function (ch) {
+      return epubNormalize(epubDecodeUri(ch.href)) === key;
+    });
+    if (idx >= 0) renderEpubChapter(idx, "", { scrollRatio: pos.scrollRatio });
+    else renderEpubHref(pos.href, "", { scrollRatio: pos.scrollRatio });
+  }
+  function epubToggleBookmark() {
+    if (!window.__epubActive || !epubPath || !epubCurrentHref) return;
+    const pos = epubGetPosition();
+    const key = epubNormalize(epubDecodeUri(epubCurrentHref));
+    const list = getViewerBookmarks(epubPath);
+    const i = list.findIndex(function (b) {
+      return b && b.href && epubNormalize(epubDecodeUri(b.href)) === key;
+    });
+    if (i >= 0) list.splice(i, 1);
+    else {
+      const ch = epubChapters.find(function (c) { return epubNormalize(epubDecodeUri(c.href)) === key; });
+      list.push({
+        href: epubCurrentHref,
+        scrollRatio: pos ? pos.scrollRatio : 0,
+        label: ch ? ch.title : "当前位置",
+        time: Date.now()
+      });
+    }
+    saveViewerBookmarks(epubPath, list);
+    renderEpubBookmarks();
+    setStatus(i >= 0 ? "已移除书签" : "已添加书签");
+  }
+  function renderEpubBookmarks() {
+    const box = document.getElementById("epub-bookmark-list");
+    if (!box) return;
+    box.replaceChildren();
+    const list = epubPath ? getViewerBookmarks(epubPath) : [];
+    const add = document.getElementById("epub-bookmark-add");
+    if (add) {
+      const key = epubCurrentHref ? epubNormalize(epubDecodeUri(epubCurrentHref)) : "";
+      const has = key && list.some(function (b) {
+        return b && b.href && epubNormalize(epubDecodeUri(b.href)) === key;
+      });
+      add.textContent = has ? "✓" : "＋";
+    }
+    if (!list.length) {
+      const em = document.createElement("div");
+      em.className = "epub-bookmark-empty";
+      em.textContent = "暂无书签";
+      box.appendChild(em);
+      return;
+    }
+    list.forEach(function (b) {
+      const row = document.createElement("div");
+      row.className = "epub-bookmark-item";
+      const lab = document.createElement("span");
+      lab.className = "epub-bookmark-label";
+      lab.textContent = b.label || "当前位置";
+      lab.title = lab.textContent;
+      lab.addEventListener("click", function () {
+        const key = epubNormalize(epubDecodeUri(b.href));
+        const idx = epubChapters.findIndex(function (c) {
+          return epubNormalize(epubDecodeUri(c.href)) === key;
+        });
+        if (idx >= 0) renderEpubChapter(idx, "", { scrollRatio: b.scrollRatio });
+        else renderEpubHref(b.href, "", { scrollRatio: b.scrollRatio });
+      });
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "epub-bookmark-del";
+      del.textContent = "✕";
+      del.title = "删除书签";
+      del.setAttribute("aria-label", "删除书签");
+      del.addEventListener("click", function (e) {
+        e.stopPropagation();
+        const key = epubNormalize(epubDecodeUri(b.href));
+        const next = getViewerBookmarks(epubPath).filter(function (x) {
+          return x && x.href && epubNormalize(epubDecodeUri(x.href)) !== key;
+        });
+        saveViewerBookmarks(epubPath, next);
+        renderEpubBookmarks();
+      });
+      row.appendChild(lab);
+      row.appendChild(del);
+      box.appendChild(row);
+    });
+  }
+
+  /** 「退出阅读」按钮：关闭当前 EPUB 标签，而不是只收视图（否则会剩下一个空标签页）。 */
+  function closeEpubTab() {
+    const cur = activeTab();
+    if (cur && cur.kind === "epub") { closeTab(cur.id); return; }
+    const p = epubPath || window.__epubPath;
+    const t = p ? tabs.find(function (x) { return x.kind === "epub" && x.path === p; }) : null;
+    if (t) { closeTab(t.id); return; }
+    exitEpub();
+  }
 
   function exitEpub() {
+    epubSavePosition(true);   // 离开前立即落盘阅读位置
+    epubSeq++;   // 作废在途章节加载，避免退出后旧内容回灌
     window.__epubActive = false;
     updateEncodingVisible();   // 回到编辑界面，恢复编码选框
     const root = document.getElementById("epub-root");
     if (root) root.classList.add("hidden");
+    const content = document.getElementById("epub-content");
+    if (content && content.shadowRoot) content.shadowRoot.replaceChildren();
     const ew = document.getElementById("editor-wrap");
     if (ew) ew.style.display = "";
     const tb = document.getElementById("toolbar");
@@ -4826,6 +5192,9 @@
     epubChapters = [];
     epubIndex = -1;
     epubPath = null;
+    epubCurrentHref = null;
+    const bmBox = document.getElementById("epub-bookmark-list");
+    if (bmBox) bmBox.replaceChildren();
     epubFindMarks = [];
     epubFindIndex = -1;
     const fb = document.getElementById("epub-find-bar");
@@ -4841,7 +5210,29 @@
     if (prev) prev.addEventListener("click", function () { if (epubIndex > 0) renderEpubChapter(epubIndex - 1); });
     if (next) next.addEventListener("click", function () { if (epubIndex < epubChapters.length - 1) renderEpubChapter(epubIndex + 1); });
     if (tocToggle && toc) tocToggle.addEventListener("click", function () { toc.classList.toggle("hidden"); });
-    if (close) close.addEventListener("click", exitEpub);
+    if (close) close.addEventListener("click", closeEpubTab);
+    const bmAdd = document.getElementById("epub-bookmark-add");
+    if (bmAdd) bmAdd.addEventListener("click", epubToggleBookmark);
+    const content = document.getElementById("epub-content");
+    if (content) content.addEventListener("scroll", function () { epubSavePosition(); });
+    document.addEventListener("keydown", function (e) {
+      if (!window.__epubActive) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (String(e.key || "").toLowerCase() !== "b") return;
+      e.preventDefault(); e.stopPropagation();
+      epubToggleBookmark();
+    });
+    // Shadow DOM 内的 <a>/<area> 点击会冒泡到 #epub-content（click 事件 composed），
+    // 用 composedPath 取真实链接元素并拦截默认导航，改由 handleEpubLink 切章节。
+    if (content) content.addEventListener("click", function (e) {
+      if (!window.__epubActive) return;
+      const path = e.composedPath ? e.composedPath() : [e.target];
+      const a = path.find(function (n) { return n && (n.tagName === "A" || n.tagName === "AREA"); });
+      if (!a) return;
+      e.preventDefault();
+      e.stopPropagation();
+      handleEpubLink(a.getAttribute("href"));
+    });
     // 查找功能（当前章节内）
     const findToggle = document.getElementById("epub-find-toggle");
     const findBar = document.getElementById("epub-find-bar");
@@ -5392,6 +5783,8 @@
     const ts = [2, 4, 8].indexOf(parseInt(c.tabSize, 10)) >= 0 ? parseInt(c.tabSize, 10) : 4;
     return c.useTabs ? "\t" : new Array(ts + 1).join(" ");
   }
+  // CM6 源码编辑器按下 Tab 时调用同一口径（见 vendor/cm6.min.js 的 insertTabIndent）
+  window.__MOJIAN_TAB_TEXT__ = tabIndent;
 
   /* =====================================================================
    * 缩放（页面 Zoom）：优先走 Tauri webview.setZoom，否则 CSS zoom 兜底
@@ -6027,6 +6420,7 @@
     if (!win || !win.onCloseRequested) return;
     try {
       win.onCloseRequested(async function (event) {
+        saveActiveViewerPosition(true);
         const dirty = dirtyTabsNow();
         if (!dirty.length) return;
         event.preventDefault();
@@ -7732,15 +8126,11 @@
   }
 
   editor.addEventListener("keydown", function (e) {
-    // 裸 Tab（非列表区）插入缩进；Shift+Tab 留给焦点导航，Ctrl/Alt+Tab 留给系统/标签切换
+    // 裸 Tab 一律在光标处插入「Tab 宽度」对应的缩进，不对整行/列表项做 indent；
+    // Shift+Tab 留给列表取消缩进与焦点导航，Ctrl/Alt+Tab 留给系统/标签切换。
     if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      if (isSelectionInList()) {
-        e.preventDefault();
-        runCommand("indent");
-      } else {
-        e.preventDefault();
-        insertAtCaretEditor(tabIndent());
-      }
+      e.preventDefault();
+      insertAtCaretEditor(tabIndent());
       return;
     }
     // 列表内 Shift+Tab 取消缩进（contenteditable 默认 Tab 会跳焦点）

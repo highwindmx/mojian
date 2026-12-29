@@ -146,6 +146,7 @@ window.PDFApp = (function () {
   let renderedThumbs = new Set();
   let pageObserver = null;
   let thumbObserver = null;
+  let openSeq = 0;          // 代次令牌：close()/新 open() 后作废在途加载，防旧 PDF 渲染盖到新标签
   // 页内存预算（LRU）：只记字节账，canvas 销毁由 onRelease 回调执行
   let pageCache = null;         // window.PdfPageCache.createPageCache 的实例
   let visiblePages = new Set(); // 视口内（含预读边距）的页，禁止回收
@@ -156,7 +157,7 @@ window.PDFApp = (function () {
   const HISTORY_MAX = 20;
 
   /* ---------- DOM ---------- */
-  let pdfRoot, pdfToolbar, sidebar, thumbsEl, outlineEl, mainEl, pagesEl;
+  let pdfRoot, pdfToolbar, sidebar, thumbsEl, outlineEl, bookmarksEl, bookmarkListEl, mainEl, pagesEl;
   let noteDialog, noteTextInput, splitDialog, findBar, findInput, findCount, loadingEl, annoBar;
   let mergeDialog, mergeListEl, mergeEmptyEl, mergeAddBtn, mergeOkBtn;
   let mergeFiles = [];   // 合并工作台：待合并的 PDF 路径（顺序即合并顺序）
@@ -516,6 +517,8 @@ window.PDFApp = (function () {
     sidebar = $("pdf-sidebar");
     thumbsEl = $("pdf-thumbs");
     outlineEl = $("pdf-outline");
+    bookmarksEl = $("pdf-bookmarks");
+    bookmarkListEl = $("pdf-bookmark-list");
     mainEl = $("pdf-main");
     pagesEl = $("pdf-pages");
     noteDialog = $("pdf-note-dialog");
@@ -567,7 +570,18 @@ window.PDFApp = (function () {
         const tab = t.dataset.pdfTab;
         thumbsEl.classList.toggle("hidden", tab !== "thumbs");
         outlineEl.classList.toggle("hidden", tab !== "outline");
+        if (bookmarksEl) bookmarksEl.classList.toggle("hidden", tab !== "bookmarks");
       });
+    });
+
+    const bmAdd = $("pdf-bookmark-add");
+    if (bmAdd) bmAdd.addEventListener("click", togglePdfBookmark);
+    document.addEventListener("keydown", function (e) {
+      if (!window.__pdfActive || !pdfDoc) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (String(e.key || "").toLowerCase() !== "b") return;
+      e.preventDefault(); e.stopPropagation();
+      togglePdfBookmark();
     });
 
     // 页面点击：备注模式 / 签章放置
@@ -763,6 +777,7 @@ window.PDFApp = (function () {
       t = setTimeout(function () {
         const n = getCurrentVisiblePage();
         if (n !== currentPage) { currentPage = n; updatePageInfo(); }
+        savePdfPosition();
       }, 120);
     });
     // 手型模式拖拽平移
@@ -788,10 +803,118 @@ window.PDFApp = (function () {
   }
 
   /* =====================================================================
+   * 书签与上次阅读位置（存 appConfig，按路径记忆，不改 PDF 原文件）
+   * 位置 = { page, scrollRatio }，scrollRatio 为页面顶部被卷掉的比例 [0,1]
+   * ===================================================================== */
+  function pdfScrollRatio(num) {
+    if (!mainEl || !pagesEl) return 0;
+    const page = pagesEl.querySelector('.pdf-page[data-num="' + num + '"]');
+    if (!page) return 0;
+    const cr = mainEl.getBoundingClientRect();
+    const pr = page.getBoundingClientRect();
+    return clamp((cr.top - pr.top) / Math.max(1, pr.height), 0, 1);
+  }
+  function getPdfPosition() {
+    if (!pdfDoc || !currentPath || !numPages) return null;
+    const n = getCurrentVisiblePage();
+    return { path: currentPath, page: n, scrollRatio: pdfScrollRatio(n), time: Date.now() };
+  }
+  function savePdfPosition(immediate) {
+    const pos = getPdfPosition();
+    if (!pos) return;
+    const br = cfgBridge();
+    if (br && br.saveViewerPosition) br.saveViewerPosition(currentPath, pos, !!immediate);
+  }
+  async function jumpToPdfPosition(pos) {
+    if (!pdfDoc || !pos) return;
+    const n = Math.max(1, Math.min(numPages, Number(pos.page) || 1));
+    currentPage = n;
+    if (!renderedPages.has(n)) await renderPage(n, true);
+    const target = pagesEl.querySelector('.pdf-page[data-num="' + n + '"]');
+    if (target) target.scrollIntoView({ block: "start" });
+    const ratio = clamp(Number(pos.scrollRatio) || 0, 0, 1);
+    if (ratio > 0.01 && target && mainEl) {
+      const cr = mainEl.getBoundingClientRect();
+      const pr = target.getBoundingClientRect();
+      const delta = ratio * pr.height - (cr.top - pr.top);
+      mainEl.scrollTop = Math.max(0, mainEl.scrollTop + delta);
+      currentPage = getCurrentVisiblePage();
+    }
+    updatePageInfo();
+    savePdfPosition();
+  }
+  async function restorePdfPosition(path) {
+    const br = cfgBridge();
+    const pos = br && br.getViewerPosition ? br.getViewerPosition(path) : null;
+    if (pos && pos.page) await jumpToPdfPosition(pos);
+  }
+  function getPdfBookmarks() {
+    const br = cfgBridge();
+    return (br && br.getViewerBookmarks && currentPath) ? br.getViewerBookmarks(currentPath) : [];
+  }
+  function togglePdfBookmark() {
+    if (!pdfDoc || !currentPath) return;
+    const n = getCurrentVisiblePage();
+    const list = getPdfBookmarks();
+    const i = list.findIndex(function (b) { return b && Number(b.page) === n; });
+    if (i >= 0) list.splice(i, 1);
+    else list.push({ page: n, scrollRatio: pdfScrollRatio(n), label: "第 " + n + " 页", time: Date.now() });
+    const br = cfgBridge();
+    if (br && br.saveViewerBookmarks) br.saveViewerBookmarks(currentPath, list);
+    renderPdfBookmarks();
+    setStatus(i >= 0 ? "已移除第 " + n + " 页书签" : "已添加第 " + n + " 页书签");
+  }
+  function renderPdfBookmarks() {
+    if (!bookmarkListEl) return;
+    bookmarkListEl.replaceChildren();
+    const list = getPdfBookmarks();
+    const bmAdd = $("pdf-bookmark-add");
+    if (bmAdd) {
+      const n = getCurrentVisiblePage();
+      const has = list.some(function (b) { return b && Number(b.page) === n; });
+      bmAdd.textContent = has ? "✓ 已加书签（点击移除）" : "＋ 添加书签";
+    }
+    if (!list.length) {
+      const em = document.createElement("div");
+      em.className = "pdf-bookmark-empty";
+      em.textContent = "暂无书签，Ctrl+B 可快速添加";
+      bookmarkListEl.appendChild(em);
+      return;
+    }
+    list.forEach(function (b) {
+      const row = document.createElement("div");
+      row.className = "pdf-bookmark-item";
+      row.dataset.page = b.page;
+      const lab = document.createElement("span");
+      lab.className = "pdf-bookmark-label";
+      lab.textContent = b.label || ("第 " + b.page + " 页");
+      lab.title = lab.textContent;
+      lab.addEventListener("click", function () { jumpToPdfPosition(b); });
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "pdf-bookmark-del";
+      del.textContent = "✕";
+      del.title = "删除书签";
+      del.setAttribute("aria-label", "删除书签");
+      del.addEventListener("click", function (e) {
+        e.stopPropagation();
+        const next = getPdfBookmarks().filter(function (x) { return Number(x.page) !== Number(b.page); });
+        const br = cfgBridge();
+        if (br && br.saveViewerBookmarks) br.saveViewerBookmarks(currentPath, next);
+        renderPdfBookmarks();
+      });
+      row.appendChild(lab);
+      row.appendChild(del);
+      bookmarkListEl.appendChild(row);
+    });
+  }
+
+  /* =====================================================================
    * 打开 / 关闭
    * ===================================================================== */
   async function open(path) {
     if (!path || !window.pdfjsLib) return;
+    const seq = ++openSeq;
     currentPath = path;
     window.__pdfPath = path;
     // 兜底清场：若 EPUB 阅读视图仍开着（调用方未先 exitEpub），直接收起其容器。
@@ -811,20 +934,25 @@ window.PDFApp = (function () {
     showLoading("正在加载 PDF…");
     try {
       const blob = await invoke("read_file_base64", { path });
+      if (seq !== openSeq) return;   // 加载期间切走 / 关标签，丢弃本次结果
       if (blob.kind !== "pdf") { uiAlert("该文件不是 PDF：" + path); hideLoading(); return; }
       pdfBytes = await b64ToBytesAsync(blob.data);
-      await loadPdf(pdfBytes);
+      if (seq !== openSeq) return;
+      await loadPdf(pdfBytes, seq);
+      if (seq !== openSeq) return;
       showPdfUI();   // 再次同步显隐 / 重建工具栏 / 状态（幂等）
+      await restorePdfPosition(path);   // 回到上次阅读页码与页内位置（无记录则留在第 1 页）
+      if (seq !== openSeq) return;
       setFilePath(path);
       setStatus("已打开 PDF：" + path);
     } catch (e) {
-      setStatus("打开 PDF 失败：" + e, true);
+      if (seq === openSeq) setStatus("打开 PDF 失败：" + e, true);
     } finally {
-      hideLoading();
+      if (seq === openSeq) hideLoading();
     }
   }
 
-  async function loadPdf(bytes) {
+  async function loadPdf(bytes, seq) {
     pdfDoc = null; pdfLibDoc = null; notes = []; highlights = []; signatures = []; pageRotations = {}; pageFileRot = {};
     pageViewports = {}; pageTextCache = {}; dirty = false; currentPage = 1; scale = 1;
     watermarkCfg = null; pendingSig = null; clearHistory(); hideNotePopup();
@@ -832,9 +960,12 @@ window.PDFApp = (function () {
     if (pageObserver) { pageObserver.disconnect(); pageObserver = null; }
     if (thumbObserver) { thumbObserver.disconnect(); thumbObserver = null; }
     pdfDoc = await pdfjsLib.getDocument({ data: new Uint8Array(bytes) }).promise;
+    if (seq !== openSeq) return;
     numPages = pdfDoc.numPages;
     await computeFitScale();       // 先算好缩放，首屏第 1 页才能按正确比例渲染
+    if (seq !== openSeq) return;
     await mountShellsAndRender();  // 建空壳 + 渲染首屏，其余随滚动懒渲染（防卡死）
+    if (seq !== openSeq) return;
     updateSaveState();
   }
 
@@ -877,6 +1008,7 @@ window.PDFApp = (function () {
     }
     updatePageInfo();
     await buildOutline();
+    renderPdfBookmarks();
     await renderPage(1);                       // 首屏立即可见
     const initialThumbs = Math.min(numPages, 15);
     for (let i = 1; i <= initialThumbs; i++) { await renderThumb(i); }
@@ -931,6 +1063,9 @@ window.PDFApp = (function () {
   }
 
   function close() {
+    savePdfPosition(true);   // 离开前立即落盘当前阅读位置
+    openSeq++;   // 作废所有在途 open / 渲染，防止关标签后页面仍回灌到新视图
+    hideLoading();
     if (pdfRoot) pdfRoot.classList.add("hidden");
     if (pdfToolbar) pdfToolbar.classList.add("hidden");
     const ew = $("editor-wrap"); if (ew) ew.style.display = "";
@@ -945,6 +1080,7 @@ window.PDFApp = (function () {
     if (pageCache) pageCache.clear();
     visiblePages.clear(); renderingPages.clear();
     pagesEl.replaceChildren(); thumbsEl.replaceChildren(); outlineEl.replaceChildren();
+    if (bookmarkListEl) bookmarkListEl.replaceChildren();
     pagesEl.classList.remove("sig-placing");
     sigReplaceId = null; hideSigMenu();
     pendingSig = null; clearHistory(); hideNotePopup();
@@ -988,6 +1124,7 @@ window.PDFApp = (function () {
 
   async function renderPage(num, force) {
     if (!pdfDoc) return;
+    const seq = openSeq;
     const cache = ensurePageCache();
     if (!force && renderedPages.has(num)) {
       if (cache) cache.touch(num);   // 滚回已渲染页：刷新 LRU，别把它当成最旧页回收
@@ -996,6 +1133,7 @@ window.PDFApp = (function () {
     renderingPages.add(num);
     try {
       const page = await pdfDoc.getPage(num);
+      if (seq !== openSeq) return;                 // 切标签/关窗后不再往 DOM 补渲染
       pageFileRot[num] = page.rotate || 0;         // 文件自带 /Rotate（渲染前先记下）
       const rotation = effRotation(num);           // 合成：文件自带 + 本次旋转增量
       const viewport = page.getViewport({ scale: scale, rotation });
@@ -1022,6 +1160,7 @@ window.PDFApp = (function () {
       const ctx = canvas.getContext("2d");
       const transform = dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null;
       await page.render({ canvasContext: ctx, viewport: viewport, transform: transform }).promise;
+      if (seq !== openSeq) return;
 
       // 文本层（支持选中复制）
       try {
@@ -1055,6 +1194,7 @@ window.PDFApp = (function () {
     } finally {
       renderingPages.delete(num);
     }
+    if (seq !== openSeq) return;
     if (cache) cache.enforce();
   }
 
@@ -1288,12 +1428,14 @@ window.PDFApp = (function () {
 
   async function renderThumb(num, force) {
     if (!pdfDoc) return;
+    const seq = openSeq;
     if (!force && renderedThumbs.has(num)) return;  // 懒渲染：已渲染过则跳过
     const wrap = thumbsEl.querySelector('.pdf-thumb[data-num="' + num + '"]');
     if (!wrap) return;                              // 空壳尚未建立（理论上不会发生）
     const old = wrap.querySelector("canvas");
     if (old) old.remove();                          // 重渲染前清掉旧画布，避免叠加
     const page = await pdfDoc.getPage(num);
+    if (seq !== openSeq) return;
     pageFileRot[num] = page.rotate || 0;
     const base = page.getViewport({ scale: 1, rotation: effRotation(num) });
     const tScale = 130 / base.width;
@@ -1304,6 +1446,7 @@ window.PDFApp = (function () {
     canvas.style.width = vp.width + "px";
     canvas.style.height = vp.height + "px";
     await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+    if (seq !== openSeq) return;
     wrap.insertBefore(canvas, wrap.firstChild);
     wrap.onclick = function () { goToPage(num); };  // 用 onclick 覆盖，避免重复绑定
     renderedThumbs.add(num);
@@ -1371,6 +1514,7 @@ window.PDFApp = (function () {
     const target = pagesEl.querySelector('.pdf-page[data-num="' + n + '"]');
     if (target) target.scrollIntoView({ block: "start" });
     updatePageInfo();
+    savePdfPosition(true);   // 主动翻页立即落盘，避免立刻关窗丢位置
   }
   function updatePageInfo() {
     const info = $("pdf-page-info");
@@ -1683,9 +1827,11 @@ window.PDFApp = (function () {
     await reloadAfterSave(pdfBytes);
   }
   async function reloadAfterSave(bytes) {
+    const seq = openSeq;
     if (pageObserver) { pageObserver.disconnect(); pageObserver = null; }
     if (thumbObserver) { thumbObserver.disconnect(); thumbObserver = null; }
     pdfDoc = await pdfjsLib.getDocument({ data: new Uint8Array(bytes) }).promise;
+    if (seq !== openSeq) return;
     numPages = pdfDoc.numPages;
     await mountShellsAndRender();  // 复用懒渲染：仅首屏立即渲染，其余滚动时补
   }
@@ -2675,6 +2821,7 @@ window.PDFApp = (function () {
   return {
     open: open, close: close, save: save, saveAs: saveAs, undo: undo, merge: merge,
     isActive: isActive, isDirty: isDirty, init: init,
+    getPosition: getPdfPosition, toggleBookmark: togglePdfBookmark,
     getToolbarCtx: getToolbarCtx,
     resetToolbar: resetPdfToolbar,
     renderToolbar: renderPdfToolbar,

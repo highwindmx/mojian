@@ -264,6 +264,61 @@ fn normalize_path(p: &str) -> String {
     parts.join("/")
 }
 
+/// 去掉链接里的 #fragment（章节锚点由前端滚动定位，ZIP 内路径不含 fragment）
+fn strip_fragment(p: &str) -> &str {
+    match p.find('#') {
+        Some(i) => &p[..i],
+        None => p,
+    }
+}
+
+/// EPUB 的 href 常做百分号编码（如 chapter%201.xhtml），解码后再查 ZIP 条目。
+/// 解码失败（非法 % 序列）时原样返回，不影响正常路径。
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push(hi * 16 + lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(c: u8) -> Option<u8> {
+    match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// 按 ZIP 内路径读取，找不到时再试一次百分号解码后的路径
+fn read_zip_string_loose(
+    archive: &mut ZipArchive<Cursor<Vec<u8>>>,
+    name: &str,
+) -> Result<String, String> {
+    match read_zip_string(archive, name) {
+        Ok(s) => Ok(s),
+        Err(e) => {
+            let decoded = percent_decode(name);
+            if decoded != name {
+                read_zip_string(archive, &decoded)
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
 /// 解析 container.xml，取出 OPF 的 full-path
 fn parse_container_opf(xml: &str) -> Result<String, String> {
     let mut reader = Reader::from_str(xml);
@@ -348,7 +403,7 @@ fn parse_opf(xml: &str) -> Result<(HashMap<String, (String, String)>, Vec<String
 
 /// 从章节 XHTML 提取标题：优先 <title>，其次首个 <h1>
 fn extract_title(archive: &mut ZipArchive<Cursor<Vec<u8>>>, href: &str) -> Option<String> {
-    let html = read_zip_string(archive, href).ok()?;
+    let html = read_zip_string_loose(archive, href).ok()?;
     for tag in ["title", "h1"] {
         if let Some(t) = extract_tag_text(&html, tag) {
             let t = t.trim().to_string();
@@ -414,19 +469,36 @@ fn inline_one(archive: &mut ZipArchive<Cursor<Vec<u8>>>, val: &str, base_dir: &s
     {
         return val.to_string();
     }
-    let resolved = normalize_path(&join_path(base_dir, v));
-    if let Ok(mut f) = archive.by_name(&resolved) {
-        let mut buf = Vec::new();
-        if f.read_to_end(&mut buf).is_ok() {
-            let mime = data_mime(&resolved);
-            let b64 = base64_encode(&buf);
-            return format!("data:{};base64,{}", mime, b64);
+    let resolved = normalize_path(&join_path(base_dir, strip_fragment(v)));
+    for candidate in [resolved.clone(), percent_decode(&resolved)] {
+        if let Ok(mut f) = archive.by_name(&candidate) {
+            let mut buf = Vec::new();
+            if f.read_to_end(&mut buf).is_ok() {
+                let mime = data_mime(&candidate);
+                let b64 = base64_encode(&buf);
+                return format!("data:{};base64,{}", mime, b64);
+            }
         }
     }
     val.to_string()
 }
 
+/// 判断属性位置所属的标签名（用于跳过 <a href> / <area href> 章节跳转链接）
+fn tag_name_before(html: &str, pos: usize) -> String {
+    let head = &html[..pos];
+    let lt = match head.rfind('<') {
+        Some(i) => i,
+        None => return String::new(),
+    };
+    let tail = &head[lt + 1..];
+    let end = tail
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == ':' || c == '-'))
+        .unwrap_or(tail.len());
+    tail[..end].to_ascii_lowercase()
+}
+
 /// 扫描 HTML 中所有 src="..." / href="..." / xlink:href="..."，将本地资源内联为 data URI。
+/// <a href> / <area href> 是章节跳转链接，必须保留原始相对路径交前端解析，不内联。
 fn inline_resources(
     archive: &mut ZipArchive<Cursor<Vec<u8>>>,
     html: &str,
@@ -462,7 +534,13 @@ fn inline_resources(
             .ok_or_else(|| format!("未闭合的属性：{}", a))?;
         let val_end = val_start + closing;
         let val = &html[val_start..val_end];
-        let replacement = inline_one(archive, val, base_dir);
+        let tag = tag_name_before(html, abs);
+        let replacement = if a.starts_with("href") && (tag == "a" || tag == "area") {
+            // 章节跳转链接：保留相对 href，前端按当前章目录解析到对应章节
+            val.to_string()
+        } else {
+            inline_one(archive, val, base_dir)
+        };
         result.push_str(a);
         result.push_str(&replacement);
         result.push(q);
@@ -481,7 +559,7 @@ pub fn open_epub(path: String) -> Result<EpubMeta, String> {
     let container = read_zip_string(&mut archive, "META-INF/container.xml")?;
     let opf_path = parse_container_opf(&container)?;
     let opf_dir = parent_dir(&opf_path);
-    let opf = read_zip_string(&mut archive, &opf_path)?;
+    let opf = read_zip_string_loose(&mut archive, &opf_path)?;
     let (manifest, spine) = parse_opf(&opf)?;
 
     let mut chapters = Vec::new();
@@ -489,7 +567,7 @@ pub fn open_epub(path: String) -> Result<EpubMeta, String> {
         if let Some((href, mt)) = manifest.get(&idref) {
             let media = mt.to_lowercase();
             if media.contains("xhtml") || media.contains("svg+xml") {
-                let norm_href = normalize_path(&join_path(&opf_dir, href));
+                let norm_href = normalize_path(&join_path(&opf_dir, strip_fragment(&href)));
                 let title = extract_title(&mut archive, &norm_href)
                     .unwrap_or_else(|| format!("第 {} 章", chapters.len() + 1));
                 chapters.push(EpubChapter {
@@ -512,8 +590,9 @@ pub fn get_epub_chapter(path: String, href: String) -> Result<EpubChapterHtml, S
     let bytes = fs::read(&path).map_err(|e| format!("读取文件失败：{}", e))?;
     let mut archive =
         ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("不是有效的 EPUB（ZIP）文件：{}", e))?;
-    let chapter_dir = parent_dir(&href);
-    let chapter = read_zip_string(&mut archive, &href)?;
+    let clean_href = strip_fragment(&href);
+    let chapter_dir = parent_dir(clean_href);
+    let chapter = read_zip_string_loose(&mut archive, clean_href)?;
     let html = inline_resources(&mut archive, &chapter, &chapter_dir)?;
     Ok(EpubChapterHtml { html })
 }
@@ -1203,4 +1282,53 @@ pub fn register_file_associations(_app: tauri::AppHandle, _types: Vec<String>) -
 #[tauri::command]
 pub fn get_file_association_state() -> Result<Vec<String>, String> {
     Ok(Vec::new())
+}
+
+#[cfg(test)]
+mod epub_tests {
+    use super::*;
+    use std::io::Write;
+    use zip::write::FileOptions;
+    use zip::ZipWriter;
+
+    fn make_archive(entries: &[(&str, &[u8])]) -> ZipArchive<Cursor<Vec<u8>>> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, data) in entries {
+            writer.start_file(*name, FileOptions::<()>::default()).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        ZipArchive::new(writer.finish().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn epub_toc_links_stay_relative_while_assets_inline() {
+        let mut archive = make_archive(&[
+            ("OEBPS/ch1.xhtml", b"<html><body>Chapter 1</body></html>"),
+            ("OEBPS/style.css", b"body{color:red}"),
+            ("OEBPS/pic.png", b"PNG_BYTES"),
+        ]);
+        let html = r#"<html><head><link rel="stylesheet" href="style.css"/></head><body>
+<a href="ch1.xhtml#sec">第一章</a>
+<area href="ch1.xhtml"/>
+<img src="pic.png"/>
+<a href="https://example.com">外部</a>
+</body></html>"#;
+        let out = inline_resources(&mut archive, html, "OEBPS").unwrap();
+        assert!(out.contains(r#"href="ch1.xhtml#sec""#), "目录章节链接不得被内联：{}", out);
+        assert!(out.contains(r#"href="ch1.xhtml""#), "area 链接不得被内联：{}", out);
+        assert!(out.contains("data:text/css;base64,"), "CSS 应内联：{}", out);
+        assert!(out.contains("data:image/png;base64,"), "图片应内联：{}", out);
+        assert!(out.contains(r#"href="https://example.com""#));
+    }
+
+    #[test]
+    fn epub_fragment_and_percent_encoding() {
+        assert_eq!(strip_fragment("OEBPS/ch 1.xhtml#sec"), "OEBPS/ch 1.xhtml");
+        assert_eq!(percent_decode("OEBPS/ch%201.xhtml"), "OEBPS/ch 1.xhtml");
+        let mut archive = make_archive(&[("OEBPS/ch 1.xhtml", b"<html>ok</html>")]);
+        let html = r#"<a href="ch%201.xhtml#top">第一章</a>"#;
+        let out = inline_resources(&mut archive, html, "OEBPS").unwrap();
+        assert!(out.contains(r#"href="ch%201.xhtml#top""#));
+        assert_eq!(read_zip_string_loose(&mut archive, "OEBPS/ch%201.xhtml").unwrap(), "<html>ok</html>");
+    }
 }

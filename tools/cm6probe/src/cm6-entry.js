@@ -3,7 +3,7 @@ import {
   EditorView, ViewPlugin, lineNumbers, highlightActiveLine, highlightActiveLineGutter,
   keymap, drawSelection, highlightSpecialChars
 } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentLess } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import {
   syntaxHighlighting, defaultHighlightStyle, bracketMatching,
@@ -137,6 +137,16 @@ const plainLanguage = [];
 // 整段染成蓝字加下划线。
 const jsonLanguage = json();
 
+// Tab 键：在光标处插入「Tab 宽度」对应的空格（或制表符，按前端设置），
+// 取代 indentWithTab 的整行缩进行为；缩进文本由 app.js 的 tabIndent() 提供。
+function insertTabIndent(view) {
+  var text = typeof window.__MOJIAN_TAB_TEXT__ === "function"
+    ? window.__MOJIAN_TAB_TEXT__()
+    : "    ";
+  view.dispatch(view.state.replaceSelection(text));
+  return true;
+}
+
 // 墨笺用自研 #line-gutter（与渲染侧统一规格），故提供无行号版扩展集
 const gutterExtensions = [lineNumbers(), highlightActiveLineGutter(), foldGutter()];
 const editorExtensions = [
@@ -158,7 +168,10 @@ const editorExtensions = [
   indentUnit.of("    "),
   keymap.of([
     ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap,
-    ...historyKeymap, ...completionKeymap, indentWithTab
+    ...historyKeymap, ...completionKeymap,
+    // Tab 只在光标处插入缩进（按「Tab 宽度」补空格 / 或制表符），不再用 indentWithTab 整行右移
+    { key: "Tab", run: insertTabIndent },
+    { key: "Shift-Tab", run: indentLess }
   ])
 ];
 

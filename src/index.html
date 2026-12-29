@@ -490,6 +490,13 @@
           </div>
           <div class="set-row">
             <div class="set-info">
+              <div class="set-label">检查更新</div>
+              <div class="set-desc" id="about-update-status">获取 GitHub 最新版本。</div>
+            </div>
+            <button type="button" class="set-link" id="about-check-update">检查更新</button>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
               <div class="set-label">许可证</div>
               <div class="set-desc">GNU General Public License v3.0</div>
             </div>
@@ -525,10 +532,17 @@
       <div class="pdf-sidebar" id="pdf-sidebar">
         <div class="pdf-sidebar-tabs">
           <button data-pdf-tab="thumbs" class="active"  data-tip="页面缩略图" aria-label="页面缩略图">缩略图</button>
-          <button data-pdf-tab="outline"  data-tip="文档大纲 / 书签" aria-label="文档大纲 / 书签">大纲</button>
+          <button data-pdf-tab="outline"  data-tip="文档大纲" aria-label="文档大纲">大纲</button>
+          <button data-pdf-tab="bookmarks" data-tip="我的书签" aria-label="我的书签">书签</button>
         </div>
         <div class="pdf-thumbs" id="pdf-thumbs"></div>
         <div class="pdf-outline hidden" id="pdf-outline"></div>
+        <div class="pdf-bookmarks hidden" id="pdf-bookmarks">
+          <div class="pdf-bookmark-bar">
+            <button type="button" id="pdf-bookmark-add" data-tip="添加或移除当前位置书签（Ctrl+B）" aria-label="添加或移除当前位置书签">＋ 添加书签</button>
+          </div>
+          <div class="pdf-bookmark-list" id="pdf-bookmark-list"></div>
+        </div>
       </div>
       <!-- 侧栏宽度拖拽条（双击恢复默认宽度） -->
       <div class="pdf-sidebar-resizer" id="pdf-sidebar-resizer"  data-tip="拖动调整侧栏宽度（双击恢复默认）" aria-label="拖动调整侧栏宽度（双击恢复默认）"></div>
@@ -584,7 +598,15 @@
       <button type="button" id="epub-find-close"  data-tip="关闭查找" aria-label="关闭查找">✕</button>
     </div>
     <div class="epub-body">
-      <div class="epub-toc hidden" id="epub-toc"><!-- 章节列表由 app.js 动态生成 --></div>
+      <div class="epub-toc hidden" id="epub-toc">
+        <div class="epub-toc-section-title">目录</div>
+        <div id="epub-toc-list"><!-- 章节列表由 app.js 动态生成 --></div>
+        <div class="epub-toc-section-title epub-bm-head">
+          <span>我的书签</span>
+          <button type="button" id="epub-bookmark-add" data-tip="添加或移除当前位置书签（Ctrl+B）" aria-label="添加或移除当前位置书签">＋</button>
+        </div>
+        <div id="epub-bookmark-list"></div>
+      </div>
       <div class="epub-content" id="epub-content"><!-- 章节 HTML 由 app.js 注入 --></div>
     </div>
   </div>
